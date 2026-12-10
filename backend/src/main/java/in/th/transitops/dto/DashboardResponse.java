@@ -1,13 +1,15 @@
 package in.th.transitops.dto;
 
-import in.th.transitops.entity.Trip;
-
-import java.util.List;
+import java.util.Map;
 
 public record DashboardResponse(
-    List<Trip> activeAndPendingTrips,
-    long availableVehicle,
-    long driversOnDuty,
-    long activeVehicles
+        long activeVehicles,
+        long availableVehicles,
+        long vehiclesInMaintenance,
+        long activeTrips,
+        long pendingTrips,
+        long driversOnDuty,
+        double fleetUtilizationPct,
+        Map<String, Long> vehicleStatusBreakdown
 ) {
 }

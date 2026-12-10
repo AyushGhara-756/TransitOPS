@@ -1,6 +1,7 @@
 package in.th.transitops.filter;
 
 import in.th.transitops.service.JWTService;
+import in.th.transitops.service.TokenBlacklistService;
 import in.th.transitops.service.UserService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -24,20 +25,34 @@ public class JWTFilter extends OncePerRequestFilter {
     private JWTService service;
     @Autowired
     private ApplicationContext context;
+    @Autowired
+    private TokenBlacklistService tokenBlacklistService;
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
         String authHeader = request.getHeader("Authorization");
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+        if (authHeader != null
+                && authHeader.startsWith("Bearer ")
+                && SecurityContextHolder.getContext().getAuthentication() == null) {
             String token = authHeader.substring(7);
-            String username = service.extractUserName(token);
-            if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                UserDetails userdetails = context.getBean(UserService.class).loadUserByUsername(username);
-                if (service.validate(token, userdetails)) {
-                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(userdetails, null, userdetails.getAuthorities());
-                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authToken);
+            try {
+                if (!tokenBlacklistService.isRevoked(token)) {
+                    String username = service.extractUserName(token);
+                    if (username != null && service.validateAccessToken(token, null)) {
+                        UserDetails userdetails = context.getBean(UserService.class)
+                                .loadUserByUsername(username);
+                        if (service.validateAccessToken(token, userdetails)) {
+                            UsernamePasswordAuthenticationToken authToken =
+                                    new UsernamePasswordAuthenticationToken(
+                                            userdetails, null, userdetails.getAuthorities());
+                            authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                            SecurityContextHolder.getContext().setAuthentication(authToken);
+                        }
+                    }
                 }
+            } catch (Exception ignored) {
+                // Malformed/expired tokens simply leave the request unauthenticated.
             }
         }
         filterChain.doFilter(request, response);

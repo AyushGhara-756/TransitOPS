@@ -5,8 +5,6 @@ import in.th.transitops.enums.DriverStatus;
 import in.th.transitops.enums.LicenseCategory;
 
 import java.time.LocalDate;
-import java.util.LinkedHashSet;
-import java.util.Set;
 
 public record DriverResponse(
         long id,
@@ -15,11 +13,16 @@ public record DriverResponse(
         int safetyScore,
         DriverStatus status,
         String licenseNo,
-        String categories,
-        LocalDate expiry
+        LicenseCategory category,
+        LocalDate expiry,
+        int tripCompletionPct
 ) {
 
     public static DriverResponse fromEntity(Driver driver) {
+        return fromEntity(driver, 100);
+    }
+
+    public static DriverResponse fromEntity(Driver driver, int tripCompletionPct) {
         return new DriverResponse(
                 driver.getId(),
                 driver.getName(),
@@ -28,7 +31,8 @@ public record DriverResponse(
                 driver.getStatus(),
                 driver.getLicenseNo(),
                 driver.getCategory(),
-                driver.getExpiry()
+                driver.getExpiry(),
+                tripCompletionPct
         );
     }
 }

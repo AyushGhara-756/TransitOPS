@@ -3,14 +3,17 @@ package in.th.transitops.dto;
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.enums.VehicleStatus;
 
+import java.math.BigDecimal;
+
 public record VehicleResponse(
         long id,
         String model,
         String type,
-        float maxLoad,
-        float odometer,
-        float acquisitionCost,
+        BigDecimal maxLoad,
+        BigDecimal odometer,
+        BigDecimal acquisitionCost,
         VehicleStatus status,
+        String region,
         String regId
 ) {
 
@@ -23,6 +26,7 @@ public record VehicleResponse(
                 vehicle.getOdometer(),
                 vehicle.getAcquisitionCost(),
                 vehicle.getStatus(),
+                vehicle.getRegion(),
                 vehicle.getRegId()
         );
     }
