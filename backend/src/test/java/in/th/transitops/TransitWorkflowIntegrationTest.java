@@ -11,21 +11,26 @@ import in.th.transitops.dto.TripRequest;
 import in.th.transitops.dto.TripResponse;
 import in.th.transitops.dto.VehicleRequest;
 import in.th.transitops.dto.VehicleResponse;
+import in.th.transitops.entity.Users;
 import in.th.transitops.enums.DriverStatus;
 import in.th.transitops.enums.LicenseCategory;
 import in.th.transitops.enums.ServiceType;
 import in.th.transitops.enums.TripLifecycle;
 import in.th.transitops.enums.VehicleStatus;
+import in.th.transitops.repos.UsersRepository;
 import in.th.transitops.service.DriverService;
 import in.th.transitops.service.ExpenseService;
 import in.th.transitops.service.FuelLogService;
 import in.th.transitops.service.MaintenanceService;
 import in.th.transitops.service.TripService;
 import in.th.transitops.service.VehicleService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -33,9 +38,13 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
-@Transactional
 class TransitWorkflowIntegrationTest {
 
+    @Autowired
+    private MongoTestCleanup mongoTestCleanup;
+
+    @Autowired
+    private UsersRepository usersRepository;
     @Autowired
     private VehicleService vehicleService;
     @Autowired
@@ -48,6 +57,19 @@ class TransitWorkflowIntegrationTest {
     private FuelLogService fuelLogService;
     @Autowired
     private ExpenseService expenseService;
+
+    @BeforeEach
+    void authenticateDemoAdmin() {
+        mongoTestCleanup.resetAndSeed();
+        Users admin = usersRepository.findByEmail("admin@transitops.local").orElseThrow();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(admin, null, admin.getAuthorities()));
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
 
     @Test
     void registerDispatchCompleteMaintenanceAndCostWorkflow() {

@@ -1,15 +1,16 @@
 package in.th.transitops.service;
 
 import in.th.transitops.dto.VehicleDocumentResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.entity.VehicleDocument;
 import in.th.transitops.exception.BadRequestException;
 import in.th.transitops.exception.ResourceNotFoundException;
 import in.th.transitops.repos.VehicleDocumentRepository;
 import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -32,10 +33,11 @@ public class VehicleDocumentService {
 
     private final VehicleDocumentRepository documentRepository;
     private final VehicleRepository vehicleRepository;
+    private final TenantContext tenantContext;
 
-    @Transactional
     public VehicleDocumentResponse upload(long vehicleId, MultipartFile file) {
-        Vehicle vehicle = vehicleRepository.findById(vehicleId)
+        Company company = tenantContext.currentCompany();
+        Vehicle vehicle = vehicleRepository.findByIdAndCompanyId(vehicleId, company.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", vehicleId));
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("A document file is required");
@@ -51,6 +53,7 @@ public class VehicleDocumentService {
         }
 
         VehicleDocument document = new VehicleDocument();
+        document.setCompany(company);
         document.setVehicle(vehicle);
         document.setFileName(fileName);
         document.setContentType(contentType == null ? "application/octet-stream" : contentType);
@@ -65,15 +68,15 @@ public class VehicleDocumentService {
     }
 
     public List<VehicleDocumentResponse> list(long vehicleId) {
-        if (!vehicleRepository.existsById(vehicleId)) {
+        long companyId = tenantContext.currentCompanyId();
+        if (!vehicleRepository.existsByIdAndCompanyId(vehicleId, companyId)) {
             throw new ResourceNotFoundException("Vehicle", vehicleId);
         }
-        return documentRepository.findByVehicleIdOrderByUploadedAtDesc(vehicleId).stream()
+        return documentRepository.findByCompanyIdAndVehicleIdOrderByUploadedAtDesc(companyId, vehicleId).stream()
                 .map(VehicleDocumentResponse::fromEntity)
                 .toList();
     }
 
-    @Transactional
     public void delete(long documentId) {
         documentRepository.delete(find(documentId));
     }
@@ -84,7 +87,7 @@ public class VehicleDocumentService {
     }
 
     private VehicleDocument find(long documentId) {
-        return documentRepository.findById(documentId)
+        return documentRepository.findByIdAndCompanyId(documentId, tenantContext.currentCompanyId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle document", documentId));
     }
 

@@ -2,12 +2,14 @@ package in.th.transitops.service;
 
 import in.th.transitops.dto.VehicleRequest;
 import in.th.transitops.dto.VehicleResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.enums.VehicleStatus;
 import in.th.transitops.exception.BadRequestException;
 import in.th.transitops.exception.ConflictException;
 import in.th.transitops.exception.ResourceNotFoundException;
 import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.CsvParser;
 import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.ConstraintViolation;
@@ -15,10 +17,10 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.web.PagedModel;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -40,15 +42,16 @@ public class VehicleService {
 
     private final VehicleRepository vehicleRepository;
     private final Validator validator;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public Vehicle get(long id) {
-        return vehicleRepository.findById(id)
+        return vehicleRepository.findByIdAndCompanyId(id, tenantContext.currentCompanyId())
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 
     public Vehicle getForUpdate(long id) {
-        return vehicleRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
+        return get(id);
     }
 
     public List<VehicleResponse> getByStatus(String status) {
@@ -56,33 +59,46 @@ public class VehicleService {
         if (stat == null) {
             return List.of();
         }
-        return vehicleRepository.findByStatus(stat).stream()
+        return vehicleRepository.findByCompanyIdAndStatus(tenantContext.currentCompanyId(), stat).stream()
                 .map(VehicleResponse::fromEntity)
                 .toList();
     }
 
     public long countByStatus(VehicleStatus status) {
-        return vehicleRepository.countByStatus(status);
+        return vehicleRepository.countByCompanyIdAndStatus(tenantContext.currentCompanyId(), status);
     }
 
     public List<VehicleResponse> getAll() {
-        return vehicleRepository.findAll().stream()
+        return vehicleRepository.findByCompanyId(tenantContext.currentCompanyId()).stream()
                 .map(VehicleResponse::fromEntity)
                 .toList();
     }
 
     public List<String> getTypes() {
-        return vehicleRepository.findDistinctTypes();
+        long companyId = tenantContext.currentCompanyId();
+        return vehicleRepository.findByCompanyId(companyId).stream()
+                .map(Vehicle::getType)
+                .filter(type -> type != null && !type.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
     }
 
     public List<String> getRegions() {
-        return vehicleRepository.findDistinctRegions();
+        long companyId = tenantContext.currentCompanyId();
+        return vehicleRepository.findByCompanyId(companyId).stream()
+                .map(Vehicle::getRegion)
+                .filter(region -> region != null && !region.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
     }
 
     public Map<String, Long> statusBreakdown() {
+        long companyId = tenantContext.currentCompanyId();
         Map<String, Long> breakdown = new LinkedHashMap<>();
         for (VehicleStatus status : VehicleStatus.values()) {
-            breakdown.put(displayStatus(status), vehicleRepository.countByStatus(status));
+            breakdown.put(displayStatus(status), vehicleRepository.countByCompanyIdAndStatus(companyId, status));
         }
         return breakdown;
     }
@@ -94,13 +110,14 @@ public class VehicleService {
             String region,
             Pageable pageable
     ) {
-        Specification<Vehicle> spec = Specification
-                .where(ResourceSpecs.<Vehicle>search(search, "model", "type", "regId", "region"))
-                .and(ResourceSpecs.<Vehicle, String>equals("type", blankToNull(type)))
-                .and(ResourceSpecs.<Vehicle, String>equals("region", blankToNull(region)))
-                .and(ResourceSpecs.<Vehicle, VehicleStatus>equals("status", parseStatus(status)));
-
-        return new PagedModel<>(vehicleRepository.findAll(spec, pageable)
+        Query query = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(tenantContext.currentCompanyId()),
+                ResourceSpecs.search(search, "model", "type", "regId", "region"),
+                ResourceSpecs.equalsIfPresent("type", blankToNull(type)),
+                ResourceSpecs.equalsIfPresent("region", blankToNull(region)),
+                ResourceSpecs.equalsIfPresent("status", parseStatus(status))
+        );
+        return new PagedModel<>(ResourceSpecs.findPage(mongoTemplate, query, pageable, Vehicle.class)
                 .map(VehicleResponse::fromEntity));
     }
 
@@ -131,26 +148,29 @@ public class VehicleService {
         return (value == null || value.isBlank()) ? null : value;
     }
 
-    @Transactional
     public VehicleResponse create(@Valid VehicleRequest request) {
         if (request.status() == VehicleStatus.ON_TRIP) {
             throw new BadRequestException("A vehicle cannot be created as On Trip; create and dispatch a trip instead");
         }
-        assertRegIdAvailable(request.regId(), null);
-        return VehicleResponse.fromEntity(vehicleRepository.save(request.toEntity()));
+        Company company = tenantContext.currentCompany();
+        assertRegIdAvailable(request.regId(), company.getId(), null);
+        Vehicle vehicle = request.toEntity();
+        vehicle.setCompany(company);
+        return VehicleResponse.fromEntity(vehicleRepository.save(vehicle));
     }
 
-    @Transactional
     public List<Vehicle> createFromCsv(MultipartFile file) {
+        Company company = tenantContext.currentCompany();
         List<Vehicle> vehicles = new CsvParser().extractCsv(file, Vehicle.class);
         Set<String> seen = new HashSet<>();
         for (Vehicle vehicle : vehicles) {
+            vehicle.setCompany(company);
             validateImportedVehicle(vehicle);
             if (!seen.add(vehicle.getRegId())) {
                 throw new ConflictException(
                         "Vehicle with registration id " + vehicle.getRegId() + " appears more than once in the CSV");
             }
-            assertRegIdAvailable(vehicle.getRegId(), null);
+            assertRegIdAvailable(vehicle.getRegId(), company.getId(), null);
         }
         return vehicleRepository.saveAll(vehicles);
     }
@@ -178,11 +198,11 @@ public class VehicleService {
         }
     }
 
-    @Transactional
     public VehicleResponse update(long id, @Valid VehicleRequest request) {
-        Vehicle vehicle = findEntity(id);
+        long companyId = tenantContext.currentCompanyId();
+        Vehicle vehicle = findEntity(id, companyId);
         if (!Objects.equals(vehicle.getRegId(), request.regId())) {
-            assertRegIdAvailable(request.regId(), id);
+            assertRegIdAvailable(request.regId(), companyId, id);
         }
         if (request.status() == VehicleStatus.ON_TRIP && vehicle.getStatus() != VehicleStatus.ON_TRIP) {
             throw new BadRequestException("On Trip status is managed by trip dispatch; use the dispatch endpoint");
@@ -191,7 +211,6 @@ public class VehicleService {
         return VehicleResponse.fromEntity(vehicleRepository.save(vehicle));
     }
 
-    @Transactional
     public VehicleResponse retire(long id) {
         Vehicle vehicle = getForUpdate(id);
         if (vehicle.getStatus() == VehicleStatus.ON_TRIP) {
@@ -201,25 +220,24 @@ public class VehicleService {
         return VehicleResponse.fromEntity(vehicleRepository.save(vehicle));
     }
 
-    @Transactional
     public void delete(long id) {
-        Vehicle vehicle = findEntity(id);
+        Vehicle vehicle = findEntity(id, tenantContext.currentCompanyId());
         if (vehicle.getStatus() == VehicleStatus.ON_TRIP) {
             throw new ConflictException("A vehicle on a trip cannot be deleted");
         }
-        vehicleRepository.deleteById(id);
+        vehicleRepository.delete(vehicle);
     }
 
-    private void assertRegIdAvailable(String regId, Long excludedId) {
-        vehicleRepository.findByRegId(regId)
+    private void assertRegIdAvailable(String regId, long companyId, Long excludedId) {
+        vehicleRepository.findByRegIdAndCompanyId(regId, companyId)
                 .filter(existing -> excludedId == null || existing.getId() != excludedId)
                 .ifPresent(existing -> {
                     throw new ConflictException("Vehicle with registration id " + regId + " already exists");
                 });
     }
 
-    private Vehicle findEntity(long id) {
-        return vehicleRepository.findById(id)
+    private Vehicle findEntity(long id, long companyId) {
+        return vehicleRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 }

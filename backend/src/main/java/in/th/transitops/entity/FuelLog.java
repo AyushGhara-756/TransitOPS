@@ -1,45 +1,55 @@
 package in.th.transitops.entity;
 
-import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.DocumentReference;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
-@Entity
-@Table(name = "fuel_logs")
+@Document(collection = "fuel_logs")
 @Getter
 @Setter
 @NoArgsConstructor
 public class FuelLog {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private long id;
 
-    @ManyToOne(targetEntity = Vehicle.class, optional = false)
-    @JoinColumn(name = "vehicle_id", nullable = false)
+    @Indexed
+    private long companyId;
+
+    @DocumentReference
     @NotNull
     private Vehicle vehicle;
 
-    @Column(nullable = false)
+    private long vehicleId;
+
     @NotNull
     private LocalDate date;
 
-    @Column(precision = 12, scale = 2)
     @Positive
     private BigDecimal liters;
 
-    @Column(precision = 12, scale = 2)
     @PositiveOrZero
     private BigDecimal cost;
 
-    @Column(precision = 12, scale = 2)
     @PositiveOrZero
     private BigDecimal odometer;
+
+    public void setCompany(Company company) {
+        this.companyId = company != null ? company.getId() : 0L;
+    }
+
+    public void setVehicle(Vehicle vehicle) {
+        this.vehicle = vehicle;
+        this.vehicleId = vehicle != null ? vehicle.getId() : 0L;
+    }
 }

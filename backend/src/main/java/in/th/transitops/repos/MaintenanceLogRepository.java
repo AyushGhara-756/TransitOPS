@@ -2,28 +2,18 @@ package in.th.transitops.repos;
 
 import in.th.transitops.entity.MaintenanceLog;
 import in.th.transitops.enums.MaintenanceStatus;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
-public interface MaintenanceLogRepository extends JpaRepository<MaintenanceLog, Long>, JpaSpecificationExecutor<MaintenanceLog> {
+public interface MaintenanceLogRepository extends MongoRepository<MaintenanceLog, Long> {
 
-    List<MaintenanceLog> findByStatus(MaintenanceStatus status);
+    List<MaintenanceLog> findByCompanyId(long companyId);
 
-    @Query("SELECT COALESCE(SUM(m.cost), 0) FROM MaintenanceLog m")
-    BigDecimal sumCost();
+    List<MaintenanceLog> findByCompanyIdAndVehicleId(long companyId, long vehicleId);
 
-    @Query("SELECT COALESCE(SUM(m.cost), 0) FROM MaintenanceLog m WHERE m.vehicle.id = :vehicleId")
-    BigDecimal sumCostByVehicle(@Param("vehicleId") long vehicleId);
+    List<MaintenanceLog> findByCompanyIdAndStatus(long companyId, MaintenanceStatus status);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT m FROM MaintenanceLog m WHERE m.id = :id")
-    Optional<MaintenanceLog> findByIdForUpdate(@Param("id") long id);
+    Optional<MaintenanceLog> findByIdAndCompanyId(long id, long companyId);
 }

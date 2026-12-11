@@ -1,10 +1,13 @@
 package in.th.transitops.entity;
 
 import in.th.transitops.enums.Roles;
-import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.DocumentReference;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -12,29 +15,34 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.util.Collection;
 import java.util.Collections;
 
-@Entity
-@Table(
-        name = "users",
-        uniqueConstraints = @UniqueConstraint(columnNames = {"email"})
-)
+@Document(collection = "users")
 @Getter
 @Setter
 @NoArgsConstructor
 public class Users implements UserDetails {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private long id;
 
     private String name;
 
-    @Column(name = "email", unique = true, nullable = false)
+    @Indexed(unique = true)
     private String email;
 
     private String password;
 
-    @Enumerated(EnumType.STRING)
     private Roles role;
+
+    @Indexed
+    private long companyId;
+
+    @DocumentReference
+    private Company company;
+
+    public void setCompany(Company company) {
+        this.company = company;
+        this.companyId = company != null ? company.getId() : 0L;
+    }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {

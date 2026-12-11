@@ -1,21 +1,16 @@
 package in.th.transitops.repos;
 
 import in.th.transitops.entity.FuelLog;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
 
-public interface FuelLogRepository extends JpaRepository<FuelLog, Long>, JpaSpecificationExecutor<FuelLog> {
+public interface FuelLogRepository extends MongoRepository<FuelLog, Long> {
 
-    @Query("SELECT COALESCE(SUM(f.cost), 0) FROM FuelLog f")
-    BigDecimal sumCost();
+    List<FuelLog> findByCompanyId(long companyId);
 
-    @Query("SELECT COALESCE(SUM(f.liters), 0) FROM FuelLog f")
-    BigDecimal sumLiters();
+    List<FuelLog> findByCompanyIdAndVehicleId(long companyId, long vehicleId);
 
-    @Query("SELECT COALESCE(SUM(f.cost), 0) FROM FuelLog f WHERE f.vehicle.id = :vehicleId")
-    BigDecimal sumCostByVehicle(@Param("vehicleId") long vehicleId);
+    Optional<FuelLog> findByIdAndCompanyId(long id, long companyId);
 }

@@ -24,11 +24,18 @@ export const API_ENDPOINTS = {
   auth: {
     login: "/auth/login",
     register: "/auth/register",
+    registerCompany: "/auth/register-company",
     me: "/auth/me",
     logout: "/auth/logout",
     refresh: "/auth/refresh",
     forgotPassword: "/auth/forgot-password",
     resetPassword: "/auth/reset-password",
+  },
+  company: {
+    profile: "/company",
+    users: "/company/users",
+    userRole: (id: string | number) => `/company/users/${id}/role`,
+    userById: (id: string | number) => `/company/users/${id}`,
   },
   dashboard: {
     summary: "/dashboard/summary",

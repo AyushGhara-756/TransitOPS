@@ -1,51 +1,69 @@
 package in.th.transitops.utils;
 
-import jakarta.persistence.criteria.Predicate;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 
-import java.util.Arrays;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
 
-public class ResourceSpecs{
+public class ResourceSpecs {
 
-    public static <T> Specification<T> search(
-            String search,
-            String... fields
-    ) {
-        return (root, query, cb) -> {
-
-            if (search == null || search.isBlank()) {
-                return cb.conjunction();
-            }
-
-            String keyword = "%" + search.toLowerCase(Locale.ROOT) + "%";
-
-            Predicate[] predicates = Arrays.stream(fields)
-                    .map(field -> cb.like(
-                            cb.lower(root.get(field).as(String.class)),
-                            keyword
-                    ))
-                    .toArray(Predicate[]::new);
-
-            return cb.or(predicates);
-        };
+    public static Criteria hasCompany(long companyId) {
+        return Criteria.where("companyId").is(companyId);
     }
 
-    public static <T, Y> Specification<T> equals(
-            String field,
-            Y value
-    ) {
-        return (root, query, cb) -> {
-
-            if (value == null) {
-                return cb.conjunction();
-            }
-
-            return cb.equal(root.get(field), value);
-        };
+    public static Criteria search(String search, String... fields) {
+        if (search == null || search.isBlank() || fields.length == 0) {
+            return null;
+        }
+        String regex = Pattern.quote(search.trim());
+        Criteria[] ors = new Criteria[fields.length];
+        for (int i = 0; i < fields.length; i++) {
+            ors[i] = Criteria.where(fields[i]).regex(regex, "i");
+        }
+        return new Criteria().orOperator(ors);
     }
 
-    public static <T> Specification<T> present(String field){
-        return (root, query, cb)-> cb.isNotEmpty(root.get(field));
+    public static Criteria equalsIfPresent(String field, Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof String s && s.isBlank()) {
+            return null;
+        }
+        return Criteria.where(field).is(value);
+    }
+
+    public static Query buildQuery(Criteria... criteriaList) {
+        List<Criteria> valid = new ArrayList<>();
+        for (Criteria c : criteriaList) {
+            if (c != null) {
+                valid.add(c);
+            }
+        }
+        if (valid.isEmpty()) {
+            return new Query();
+        }
+        if (valid.size() == 1) {
+            return new Query(valid.get(0));
+        }
+        return new Query(new Criteria().andOperator(valid.toArray(Criteria[]::new)));
+    }
+
+    public static <T> Page<T> findPage(
+            MongoTemplate mongoTemplate,
+            Query query,
+            Pageable pageable,
+            Class<T> entityClass
+    ) {
+        long total = mongoTemplate.count(Query.of(query).limit(-1).skip(-1), entityClass);
+        Query pagedQuery = Query.of(query).with(pageable);
+        List<T> content = mongoTemplate.find(pagedQuery, entityClass);
+        return new PageImpl<>(content, pageable, total);
     }
 }

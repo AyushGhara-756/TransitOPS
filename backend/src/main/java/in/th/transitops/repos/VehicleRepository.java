@@ -2,31 +2,24 @@ package in.th.transitops.repos;
 
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.enums.VehicleStatus;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
 import java.util.Optional;
 
-public interface VehicleRepository extends JpaRepository<Vehicle, Long>, JpaSpecificationExecutor<Vehicle> {
+public interface VehicleRepository extends MongoRepository<Vehicle, Long> {
 
-    long countByStatus(VehicleStatus status);
+    List<Vehicle> findByCompanyId(long companyId);
 
-    List<Vehicle> findByStatus(VehicleStatus status);
+    long countByCompanyId(long companyId);
 
-    Optional<Vehicle> findByRegId(String regId);
+    long countByCompanyIdAndStatus(long companyId, VehicleStatus status);
 
-    @Query("SELECT DISTINCT v.type FROM Vehicle v WHERE v.type IS NOT NULL ORDER BY v.type")
-    List<String> findDistinctTypes();
+    List<Vehicle> findByCompanyIdAndStatus(long companyId, VehicleStatus status);
 
-    @Query("SELECT DISTINCT v.region FROM Vehicle v WHERE v.region IS NOT NULL AND v.region <> '' ORDER BY v.region")
-    List<String> findDistinctRegions();
+    Optional<Vehicle> findByIdAndCompanyId(long id, long companyId);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT v FROM Vehicle v WHERE v.id = :id")
-    Optional<Vehicle> findByIdForUpdate(@Param("id") long id);
+    Optional<Vehicle> findByRegIdAndCompanyId(String regId, long companyId);
+
+    boolean existsByIdAndCompanyId(long id, long companyId);
 }

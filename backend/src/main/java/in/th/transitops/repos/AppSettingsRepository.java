@@ -1,7 +1,10 @@
 package in.th.transitops.repos;
 
 import in.th.transitops.entity.AppSettings;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-public interface AppSettingsRepository extends JpaRepository<AppSettings, Long> {
+import java.util.Optional;
+
+public interface AppSettingsRepository extends MongoRepository<AppSettings, Long> {
+    Optional<AppSettings> findByCompanyId(long companyId);
 }

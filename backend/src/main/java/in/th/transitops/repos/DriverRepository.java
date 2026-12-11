@@ -2,28 +2,23 @@ package in.th.transitops.repos;
 
 import in.th.transitops.entity.Driver;
 import in.th.transitops.enums.DriverStatus;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-public interface DriverRepository extends JpaRepository<Driver, Long>, JpaSpecificationExecutor<Driver> {
+public interface DriverRepository extends MongoRepository<Driver, Long> {
 
-    long countByStatus(DriverStatus status);
+    long countByCompanyIdAndStatus(long companyId, DriverStatus status);
 
-    List<Driver> findByStatus(DriverStatus status);
+    List<Driver> findByCompanyIdAndStatus(long companyId, DriverStatus status);
 
-    Optional<Driver> findByLicenseNo(String licenseNo);
+    Optional<Driver> findByIdAndCompanyId(long id, long companyId);
+
+    Optional<Driver> findByLicenseNoAndCompanyId(String licenseNo, long companyId);
+
+    List<Driver> findByCompanyIdAndExpiryBetweenOrderByExpiryAsc(long companyId, LocalDate from, LocalDate to);
 
     List<Driver> findByExpiryBetweenOrderByExpiryAsc(LocalDate from, LocalDate to);
-
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT d FROM Driver d WHERE d.id = :id")
-    Optional<Driver> findByIdForUpdate(@Param("id") long id);
 }

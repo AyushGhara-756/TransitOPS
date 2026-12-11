@@ -3,7 +3,9 @@ package in.th.transitops.service;
 import in.th.transitops.dto.ExpenseRequest;
 import in.th.transitops.dto.ExpenseResponse;
 import in.th.transitops.dto.ExpenseSummaryResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Expense;
+import in.th.transitops.entity.FuelLog;
 import in.th.transitops.entity.MaintenanceLog;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Vehicle;
@@ -13,19 +15,22 @@ import in.th.transitops.repos.FuelLogRepository;
 import in.th.transitops.repos.MaintenanceLogRepository;
 import in.th.transitops.repos.TripRepository;
 import in.th.transitops.repos.VehicleRepository;
-import jakarta.persistence.criteria.Join;
-import jakarta.persistence.criteria.JoinType;
+import in.th.transitops.security.TenantContext;
+import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 @Validated
@@ -40,69 +45,96 @@ public class ExpenseService {
     private final TripRepository tripRepository;
     private final MaintenanceLogRepository maintenanceLogRepository;
     private final FuelLogRepository fuelLogRepository;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public List<ExpenseResponse> findAll(String search, String sortBy, String sortOrder) {
-        Specification<Expense> spec = (root, query, cb) -> {
-            if (search == null || search.isBlank()) {
-                return cb.conjunction();
-            }
-            String like = "%" + search.toLowerCase() + "%";
-            Join<Expense, Vehicle> vehicle = root.join("vehicle", JoinType.LEFT);
-            return cb.or(
-                    cb.like(cb.lower(root.get("description").as(String.class)), like),
-                    cb.like(cb.lower(vehicle.get("regId").as(String.class)), like),
-                    cb.like(cb.lower(vehicle.get("model").as(String.class)), like)
-            );
-        };
-        Sort sort = buildSort(sortBy, sortOrder);
-        return expenseRepository.findAll(spec, sort).stream()
+        long companyId = tenantContext.currentCompanyId();
+        Criteria searchCriteria = null;
+        if (search != null && !search.isBlank()) {
+            List<Long> matchingVehicleIds = mongoTemplate.find(
+                            ResourceSpecs.buildQuery(
+                                    ResourceSpecs.hasCompany(companyId),
+                                    ResourceSpecs.search(search, "regId", "model")
+                            ),
+                            Vehicle.class
+                    ).stream()
+                    .map(Vehicle::getId)
+                    .toList();
+            Criteria descMatch = Criteria.where("description").regex(Pattern.quote(search.trim()), "i");
+            searchCriteria = matchingVehicleIds.isEmpty()
+                    ? descMatch
+                    : new Criteria().orOperator(descMatch, Criteria.where("vehicleId").in(matchingVehicleIds));
+        }
+
+        Query query = ResourceSpecs.buildQuery(ResourceSpecs.hasCompany(companyId), searchCriteria)
+                .with(buildSort(sortBy, sortOrder));
+        return mongoTemplate.find(query, Expense.class).stream()
                 .map(ExpenseResponse::fromEntity)
                 .toList();
     }
 
     public ExpenseResponse get(long id) {
-        return ExpenseResponse.fromEntity(findEntity(id));
+        return ExpenseResponse.fromEntity(findEntity(id, tenantContext.currentCompanyId()));
     }
 
-    @Transactional
     public ExpenseResponse create(@Valid ExpenseRequest request) {
+        Company company = tenantContext.currentCompany();
         Expense expense = new Expense();
-        apply(expense, request);
+        expense.setCompany(company);
+        apply(expense, request, company.getId());
         return ExpenseResponse.fromEntity(expenseRepository.save(expense));
     }
 
-    @Transactional
     public ExpenseResponse update(long id, @Valid ExpenseRequest request) {
-        Expense expense = findEntity(id);
-        apply(expense, request);
+        long companyId = tenantContext.currentCompanyId();
+        Expense expense = findEntity(id, companyId);
+        apply(expense, request, companyId);
         return ExpenseResponse.fromEntity(expenseRepository.save(expense));
     }
 
-    @Transactional
     public void delete(long id) {
-        expenseRepository.delete(findEntity(id));
+        expenseRepository.delete(findEntity(id, tenantContext.currentCompanyId()));
     }
 
     public ExpenseSummaryResponse summary(Long vehicleId) {
-        BigDecimal total;
+        long companyId = tenantContext.currentCompanyId();
+        BigDecimal fuelTotal;
+        BigDecimal maintTotal;
         if (vehicleId == null) {
-            total = fuelLogRepository.sumCost().add(maintenanceLogRepository.sumCost());
+            fuelTotal = sumFuelCosts(fuelLogRepository.findByCompanyId(companyId));
+            maintTotal = sumMaintenanceCosts(maintenanceLogRepository.findByCompanyId(companyId));
         } else {
-            if (!vehicleRepository.existsById(vehicleId)) {
+            if (!vehicleRepository.existsByIdAndCompanyId(vehicleId, companyId)) {
                 throw new ResourceNotFoundException("Vehicle", vehicleId);
             }
-            total = fuelLogRepository.sumCostByVehicle(vehicleId)
-                    .add(maintenanceLogRepository.sumCostByVehicle(vehicleId));
+            fuelTotal = sumFuelCosts(fuelLogRepository.findByCompanyIdAndVehicleId(companyId, vehicleId));
+            maintTotal = sumMaintenanceCosts(
+                    maintenanceLogRepository.findByCompanyIdAndVehicleId(companyId, vehicleId));
         }
-        return new ExpenseSummaryResponse(total);
+        return new ExpenseSummaryResponse(fuelTotal.add(maintTotal));
     }
 
-    private void apply(Expense expense, ExpenseRequest request) {
-        Vehicle vehicle = request.vehicleId() == null ? null : getVehicle(request.vehicleId());
-        Trip trip = request.tripId() == null ? null : getTrip(request.tripId());
+    private BigDecimal sumFuelCosts(List<FuelLog> logs) {
+        return logs.stream()
+                .map(FuelLog::getCost)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private BigDecimal sumMaintenanceCosts(List<MaintenanceLog> logs) {
+        return logs.stream()
+                .map(MaintenanceLog::getCost)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private void apply(Expense expense, ExpenseRequest request, long companyId) {
+        Vehicle vehicle = request.vehicleId() == null ? null : getVehicle(request.vehicleId(), companyId);
+        Trip trip = request.tripId() == null ? null : getTrip(request.tripId(), companyId);
         MaintenanceLog maintenanceLog = request.maintenanceLogId() == null
                 ? null
-                : getMaintenance(request.maintenanceLogId());
+                : getMaintenance(request.maintenanceLogId(), companyId);
 
         if (vehicle == null && maintenanceLog != null) {
             vehicle = maintenanceLog.getVehicle();
@@ -116,23 +148,23 @@ public class ExpenseService {
         expense.setDescription(request.description());
     }
 
-    private Vehicle getVehicle(long id) {
-        return vehicleRepository.findById(id)
+    private Vehicle getVehicle(long id, long companyId) {
+        return vehicleRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", id));
     }
 
-    private Trip getTrip(long id) {
-        return tripRepository.findById(id)
+    private Trip getTrip(long id, long companyId) {
+        return tripRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Trip", id));
     }
 
-    private MaintenanceLog getMaintenance(long id) {
-        return maintenanceLogRepository.findById(id)
+    private MaintenanceLog getMaintenance(long id, long companyId) {
+        return maintenanceLogRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Maintenance", id));
     }
 
-    private Expense findEntity(long id) {
-        return expenseRepository.findById(id)
+    private Expense findEntity(long id, long companyId) {
+        return expenseRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 

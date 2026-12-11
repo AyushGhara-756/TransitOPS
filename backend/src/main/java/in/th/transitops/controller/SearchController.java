@@ -7,13 +7,12 @@ import in.th.transitops.dto.VehicleResponse;
 import in.th.transitops.entity.Driver;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Vehicle;
-import in.th.transitops.repos.DriverRepository;
-import in.th.transitops.repos.TripRepository;
-import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.ResourceSpecs;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,28 +28,37 @@ class SearchController {
 
     private static final int LIMIT = 5;
 
-    private final VehicleRepository vehicleRepository;
-    private final DriverRepository driverRepository;
-    private final TripRepository tripRepository;
+    private final MongoTemplate mongoTemplate;
+    private final TenantContext tenantContext;
 
     @GetMapping
     public ResponseEntity<SearchResponse> search(@RequestParam(name = "q", required = false) String query) {
         if (query == null || query.isBlank()) {
             return ResponseEntity.ok(new SearchResponse(List.of(), List.of(), List.of()));
         }
+        long companyId = tenantContext.currentCompanyId();
         PageRequest limit = PageRequest.of(0, LIMIT);
 
-        Specification<Vehicle> vehicleSpec = ResourceSpecs.search(query, "model", "type", "regId", "region");
-        Specification<Driver> driverSpec = ResourceSpecs.search(query, "name", "licenseNo");
-        Specification<Trip> tripSpec = ResourceSpecs.search(query, "source", "destination");
+        Query vehicleQuery = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(companyId),
+                ResourceSpecs.search(query, "model", "type", "regId", "region")
+        ).with(limit);
+        Query driverQuery = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(companyId),
+                ResourceSpecs.search(query, "name", "licenseNo")
+        ).with(limit);
+        Query tripQuery = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(companyId),
+                ResourceSpecs.search(query, "source", "destination")
+        ).with(limit);
 
-        List<VehicleResponse> vehicles = vehicleRepository.findAll(vehicleSpec, limit).stream()
+        List<VehicleResponse> vehicles = mongoTemplate.find(vehicleQuery, Vehicle.class).stream()
                 .map(VehicleResponse::fromEntity)
                 .toList();
-        List<DriverResponse> drivers = driverRepository.findAll(driverSpec, limit).stream()
+        List<DriverResponse> drivers = mongoTemplate.find(driverQuery, Driver.class).stream()
                 .map(DriverResponse::fromEntity)
                 .toList();
-        List<TripResponse> trips = tripRepository.findAll(tripSpec, limit).stream()
+        List<TripResponse> trips = mongoTemplate.find(tripQuery, Trip.class).stream()
                 .map(TripResponse::fromEntity)
                 .toList();
 

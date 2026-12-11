@@ -1,8 +1,14 @@
 package in.th.transitops.repos;
 
 import in.th.transitops.entity.Expense;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-public interface ExpenseRepository extends JpaRepository<Expense, Long>, JpaSpecificationExecutor<Expense> {
+import java.util.List;
+import java.util.Optional;
+
+public interface ExpenseRepository extends MongoRepository<Expense, Long> {
+
+    List<Expense> findByCompanyId(long companyId);
+
+    Optional<Expense> findByIdAndCompanyId(long id, long companyId);
 }

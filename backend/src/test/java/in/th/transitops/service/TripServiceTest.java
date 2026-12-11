@@ -3,6 +3,7 @@ package in.th.transitops.service;
 import in.th.transitops.dto.CompleteTripRequest;
 import in.th.transitops.dto.TripRequest;
 import in.th.transitops.dto.TripResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Driver;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Vehicle;
@@ -13,11 +14,13 @@ import in.th.transitops.exception.ConflictException;
 import in.th.transitops.repos.DriverRepository;
 import in.th.transitops.repos.TripRepository;
 import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -26,6 +29,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -33,18 +37,31 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TripServiceTest {
 
+    private static final long COMPANY_ID = 1L;
+
     @Mock
     private TripRepository tripRepository;
     @Mock
     private VehicleRepository vehicleRepository;
     @Mock
     private DriverRepository driverRepository;
+    @Mock
+    private TenantContext tenantContext;
+    @Mock
+    private MongoTemplate mongoTemplate;
 
     private TripService service;
+    private Company company;
 
     @BeforeEach
     void setUp() {
-        service = new TripService(tripRepository, vehicleRepository, driverRepository);
+        company = new Company();
+        company.setId(COMPANY_ID);
+        company.setName("Test Co");
+        company.setCompanyCode("COMP-TEST");
+        lenient().when(tenantContext.currentCompanyId()).thenReturn(COMPANY_ID);
+        lenient().when(tenantContext.currentCompany()).thenReturn(company);
+        service = new TripService(tripRepository, vehicleRepository, driverRepository, tenantContext, mongoTemplate);
     }
 
     @Test
@@ -161,7 +178,7 @@ class TripServiceTest {
     @Test
     void updatingNonDraftTripIsRejected() {
         Trip trip = dispatchedTrip();
-        when(tripRepository.findById(1L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdAndCompanyId(1L, COMPANY_ID)).thenReturn(Optional.of(trip));
 
         assertThrows(ConflictException.class, () -> service.update(1L, tripRequest()));
     }
@@ -169,7 +186,7 @@ class TripServiceTest {
     @Test
     void deletingNonDraftTripIsRejected() {
         Trip trip = dispatchedTrip();
-        when(tripRepository.findById(1L)).thenReturn(Optional.of(trip));
+        when(tripRepository.findByIdAndCompanyId(1L, COMPANY_ID)).thenReturn(Optional.of(trip));
 
         assertThrows(ConflictException.class, () -> service.delete(1L));
         verify(tripRepository, never()).delete(any(Trip.class));
@@ -177,8 +194,9 @@ class TripServiceTest {
 
     @Test
     void creatingTripRejectsUnavailableVehicle() {
-        when(vehicleRepository.findById(1L)).thenReturn(Optional.of(vehicle(VehicleStatus.IN_SHOP)));
-        when(driverRepository.findById(2L))
+        when(vehicleRepository.findByIdAndCompanyId(1L, COMPANY_ID))
+                .thenReturn(Optional.of(vehicle(VehicleStatus.IN_SHOP)));
+        when(driverRepository.findByIdAndCompanyId(2L, COMPANY_ID))
                 .thenReturn(Optional.of(driver(DriverStatus.AVAILABLE, LocalDate.now().plusYears(1))));
 
         assertThrows(ConflictException.class, () -> service.create(tripRequest()));
@@ -196,7 +214,8 @@ class TripServiceTest {
         draft.setVehicle(v);
         draft.setDriver(d);
 
-        when(tripRepository.findByLifecycleInOrderByIdDesc(
+        when(tripRepository.findByCompanyIdAndLifecycleInOrderByIdDesc(
+                COMPANY_ID,
                 java.util.List.of(TripLifecycle.DISPATCHED, TripLifecycle.DRAFT)))
                 .thenReturn(java.util.List.of(draft, dispatched));
 
@@ -211,9 +230,11 @@ class TripServiceTest {
     private void stubDispatchLookups(Trip trip, Vehicle vehicle, Driver driver) {
         trip.setVehicle(vehicle);
         trip.setDriver(driver);
-        when(tripRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(trip));
-        when(vehicleRepository.findByIdForUpdate(vehicle.getId())).thenReturn(Optional.of(vehicle));
-        when(driverRepository.findByIdForUpdate(driver.getId())).thenReturn(Optional.of(driver));
+        when(tripRepository.findByIdAndCompanyId(1L, COMPANY_ID)).thenReturn(Optional.of(trip));
+        when(vehicleRepository.findByIdAndCompanyId(vehicle.getId(), COMPANY_ID))
+                .thenReturn(Optional.of(vehicle));
+        when(driverRepository.findByIdAndCompanyId(driver.getId(), COMPANY_ID))
+                .thenReturn(Optional.of(driver));
     }
 
     private Trip draftTrip() {

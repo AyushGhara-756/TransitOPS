@@ -2,8 +2,11 @@ package in.th.transitops.service;
 
 import in.th.transitops.dto.DriverResponse;
 import in.th.transitops.dto.ReminderResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Driver;
+import in.th.transitops.repos.CompanyRepository;
 import in.th.transitops.repos.DriverRepository;
+import in.th.transitops.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,7 +26,9 @@ import java.util.List;
 public class LicenseReminderService {
 
     private final DriverRepository driverRepository;
+    private final CompanyRepository companyRepository;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final TenantContext tenantContext;
 
     @Value("${app.reminders.enabled:false}")
     private boolean enabled;
@@ -37,13 +42,39 @@ public class LicenseReminderService {
     public List<DriverResponse> expiringLicenses(int days) {
         int safeDays = Math.max(1, Math.min(days, 365));
         LocalDate today = LocalDate.now();
-        return driverRepository.findByExpiryBetweenOrderByExpiryAsc(today, today.plusDays(safeDays)).stream()
+        long companyId = tenantContext.currentCompanyId();
+        return driverRepository.findByCompanyIdAndExpiryBetweenOrderByExpiryAsc(
+                        companyId, today, today.plusDays(safeDays)).stream()
                 .map(DriverResponse::fromEntity)
                 .toList();
     }
 
     public ReminderResponse sendNow() {
-        List<Driver> drivers = expiringDriverEntities(reminderDays);
+        long companyId = tenantContext.currentCompanyId();
+        List<Driver> drivers = expiringDriverEntitiesForCompany(companyId, reminderDays);
+        return sendReminderForDrivers(drivers, recipient);
+    }
+
+    @Scheduled(cron = "${app.reminders.cron:0 0 8 * * *}")
+    public void scheduledReminder() {
+        if (!enabled) {
+            return;
+        }
+        int safeDays = Math.max(1, Math.min(reminderDays, 365));
+        LocalDate today = LocalDate.now();
+        List<Driver> allExpiring = driverRepository.findByExpiryBetweenOrderByExpiryAsc(today, today.plusDays(safeDays));
+        allExpiring.stream()
+                .collect(java.util.stream.Collectors.groupingBy(Driver::getCompanyId))
+                .forEach((companyId, drivers) -> {
+                    String targetEmail = companyRepository.findById(companyId)
+                            .map(Company::getContactEmail)
+                            .orElse(null);
+                    String to = (targetEmail != null && !targetEmail.isBlank()) ? targetEmail : recipient;
+                    sendReminderForDrivers(drivers, to);
+                });
+    }
+
+    private ReminderResponse sendReminderForDrivers(List<Driver> drivers, String toAddress) {
         if (drivers.isEmpty()) {
             return new ReminderResponse(0, false, "No driving licenses are expiring in the reminder window");
         }
@@ -56,13 +87,13 @@ public class LicenseReminderService {
             return new ReminderResponse(drivers.size(), false,
                     "No JavaMailSender is configured; set spring.mail.* properties to send reminders");
         }
-        if (recipient == null || recipient.isBlank()) {
+        if (toAddress == null || toAddress.isBlank()) {
             return new ReminderResponse(drivers.size(), false,
                     "No reminder recipient is configured; set app.reminders.recipient");
         }
 
         SimpleMailMessage message = new SimpleMailMessage();
-        message.setTo(recipient);
+        message.setTo(toAddress);
         message.setSubject("TransitOPS: driving licenses expiring soon");
         message.setText(buildBody(drivers));
         try {
@@ -74,17 +105,11 @@ public class LicenseReminderService {
         }
     }
 
-    @Scheduled(cron = "${app.reminders.cron:0 0 8 * * *}")
-    public void scheduledReminder() {
-        if (enabled) {
-            sendNow();
-        }
-    }
-
-    private List<Driver> expiringDriverEntities(int days) {
+    private List<Driver> expiringDriverEntitiesForCompany(long companyId, int days) {
         int safeDays = Math.max(1, Math.min(days, 365));
         LocalDate today = LocalDate.now();
-        return driverRepository.findByExpiryBetweenOrderByExpiryAsc(today, today.plusDays(safeDays));
+        return driverRepository.findByCompanyIdAndExpiryBetweenOrderByExpiryAsc(
+                companyId, today, today.plusDays(safeDays));
     }
 
     private String buildBody(List<Driver> drivers) {

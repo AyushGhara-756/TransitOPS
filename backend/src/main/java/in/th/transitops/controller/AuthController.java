@@ -5,6 +5,7 @@ import in.th.transitops.dto.ForgotPasswordResponse;
 import in.th.transitops.dto.LoginRequest;
 import in.th.transitops.dto.MessageResponse;
 import in.th.transitops.dto.RefreshRequest;
+import in.th.transitops.dto.RegisterCompanyRequest;
 import in.th.transitops.dto.RegisterRequest;
 import in.th.transitops.dto.ResetPasswordRequest;
 import in.th.transitops.dto.TokenResponse;
@@ -45,6 +46,14 @@ public class AuthController {
         this.usersRepository = usersRepository;
         this.passwordResetService = passwordResetService;
         this.tokenBlacklistService = tokenBlacklistService;
+    }
+
+    @PostMapping("/register-company")
+    public ResponseEntity<UsersDto> registerCompany(@Valid @RequestBody RegisterCompanyRequest request) {
+        Users admin = userService.registerCompany(request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .headers(tokenHeaders(admin))
+                .body(userService.fromEntity(admin));
     }
 
     @PostMapping("/register")
@@ -132,9 +141,10 @@ public class AuthController {
 
     private TokenResponse tokensFor(Users user) {
         String role = user.getRole().name();
+        long companyId = user.getCompany().getId();
         return new TokenResponse(
-                jwtService.createAccessToken(user.getEmail(), role),
-                jwtService.createRefreshToken(user.getEmail(), role)
+                jwtService.createAccessToken(user.getEmail(), role, companyId),
+                jwtService.createRefreshToken(user.getEmail(), role, companyId)
         );
     }
 }

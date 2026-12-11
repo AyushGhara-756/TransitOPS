@@ -1,11 +1,14 @@
 package in.th.transitops.repos;
 
 import in.th.transitops.entity.VehicleDocument;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
+import java.util.Optional;
 
-public interface VehicleDocumentRepository extends JpaRepository<VehicleDocument, Long> {
+public interface VehicleDocumentRepository extends MongoRepository<VehicleDocument, Long> {
 
-    List<VehicleDocument> findByVehicleIdOrderByUploadedAtDesc(long vehicleId);
+    List<VehicleDocument> findByCompanyIdAndVehicleIdOrderByUploadedAtDesc(long companyId, long vehicleId);
+
+    Optional<VehicleDocument> findByIdAndCompanyId(long id, long companyId);
 }

@@ -134,6 +134,11 @@ export function TopBar({
         <ThemeToggle className="text-muted-foreground hover:bg-muted hover:text-foreground" />
         {user ? (
           <>
+            {user.companyName && (
+              <span className="hidden rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground md:inline">
+                {user.companyName}
+              </span>
+            )}
             <span className="hidden text-sm text-foreground sm:inline">{user.name}</span>
             <span className="rounded-md bg-orange-500/15 px-2 py-0.5 text-xs font-medium text-orange-500">
               {formatRole(user.role)}

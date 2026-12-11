@@ -102,6 +102,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/settings", "/settings/**")
                         .hasAnyRole(Roles.FLEET_MANAGER.name())
 
+                        // Company profile & team management
+                        .requestMatchers(HttpMethod.PATCH, "/company")
+                        .hasAnyRole(Roles.FLEET_MANAGER.name())
+                        .requestMatchers("/company/users", "/company/users/**")
+                        .hasAnyRole(Roles.FLEET_MANAGER.name())
+
                         // Every non-auth endpoint requires a valid login.
                         .anyRequest().authenticated()
                 )

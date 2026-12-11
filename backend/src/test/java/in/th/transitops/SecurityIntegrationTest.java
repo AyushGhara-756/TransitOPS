@@ -1,5 +1,6 @@
 package in.th.transitops;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -8,7 +9,6 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.transaction.annotation.Transactional;
 import in.th.transitops.repos.VehicleRepository;
 
 import java.util.UUID;
@@ -23,11 +23,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Transactional
 class SecurityIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MongoTestCleanup mongoTestCleanup;
+
+    @BeforeEach
+    void resetDatabase() {
+        mongoTestCleanup.resetAndSeed();
+    }
 
     @Autowired
     private VehicleRepository vehicleRepository;
@@ -69,7 +76,7 @@ class SecurityIntegrationTest {
         MvcResult registration = mockMvc.perform(post("/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"name":"Security Test","email":"%s","password":"Password@123","role":"FLEET_MANAGER"}
+                                {"name":"Security Test","email":"%s","password":"Password@123","companyCode":"TOPS-DEMO","role":"FLEET_MANAGER"}
                                 """.formatted(email)))
                 .andExpect(status().isCreated())
                 .andExpect(header().exists("Access_Token"))

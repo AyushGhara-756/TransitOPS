@@ -6,11 +6,12 @@ import in.th.transitops.dto.RbacMatrixRow;
 import in.th.transitops.dto.SettingsRequest;
 import in.th.transitops.dto.SettingsResponse;
 import in.th.transitops.entity.AppSettings;
+import in.th.transitops.entity.Company;
 import in.th.transitops.exception.BadRequestException;
 import in.th.transitops.repos.AppSettingsRepository;
+import in.th.transitops.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -20,15 +21,28 @@ public class SettingsService {
 
     private final AppSettingsRepository appSettingsRepository;
     private final ObjectMapper objectMapper;
+    private final TenantContext tenantContext;
 
-    @Transactional
     public SettingsResponse getSettings() {
-        return SettingsResponse.fromEntity(loadSettings());
+        return SettingsResponse.fromEntity(loadSettingsForCompany(tenantContext.currentCompany()));
     }
 
-    @Transactional
+    public SettingsResponse getSettingsForCompany(Company company) {
+        return SettingsResponse.fromEntity(loadSettingsForCompany(company));
+    }
+
+    public AppSettings initForCompany(Company company) {
+        return appSettingsRepository.findByCompanyId(company.getId())
+                .orElseGet(() -> {
+                    AppSettings settings = new AppSettings();
+                    settings.setCompany(company);
+                    settings.setDepotName(company.getName() + " Central Depot");
+                    return appSettingsRepository.save(settings);
+                });
+    }
+
     public SettingsResponse updateSettings(SettingsRequest request) {
-        AppSettings settings = loadSettings();
+        AppSettings settings = loadSettingsForCompany(tenantContext.currentCompany());
         if (request.depotName() != null && !request.depotName().isBlank()) {
             settings.setDepotName(request.depotName());
         }
@@ -41,9 +55,8 @@ public class SettingsService {
         return SettingsResponse.fromEntity(appSettingsRepository.save(settings));
     }
 
-    @Transactional
     public List<RbacMatrixRow> getRbacMatrix() {
-        AppSettings settings = loadSettings();
+        AppSettings settings = loadSettingsForCompany(tenantContext.currentCompany());
         if (settings.getRbacMatrix() == null || settings.getRbacMatrix().isBlank()) {
             return defaultMatrix();
         }
@@ -55,12 +68,11 @@ public class SettingsService {
         }
     }
 
-    @Transactional
     public List<RbacMatrixRow> updateRbacMatrix(List<RbacMatrixRow> matrix) {
         if (matrix == null || matrix.isEmpty()) {
             throw new BadRequestException("RBAC matrix cannot be empty");
         }
-        AppSettings settings = loadSettings();
+        AppSettings settings = loadSettingsForCompany(tenantContext.currentCompany());
         try {
             settings.setRbacMatrix(objectMapper.writeValueAsString(matrix));
         } catch (Exception ex) {
@@ -70,9 +82,9 @@ public class SettingsService {
         return matrix;
     }
 
-    private AppSettings loadSettings() {
-        return appSettingsRepository.findById(AppSettings.SINGLETON_ID)
-                .orElseGet(() -> appSettingsRepository.save(new AppSettings()));
+    private AppSettings loadSettingsForCompany(Company company) {
+        return appSettingsRepository.findByCompanyId(company.getId())
+                .orElseGet(() -> initForCompany(company));
     }
 
     private List<RbacMatrixRow> defaultMatrix() {

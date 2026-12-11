@@ -3,6 +3,7 @@ package in.th.transitops.service;
 import in.th.transitops.dto.CloseMaintenanceRequest;
 import in.th.transitops.dto.MaintenanceRequest;
 import in.th.transitops.dto.MaintenanceResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.MaintenanceLog;
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.enums.MaintenanceStatus;
@@ -13,18 +14,20 @@ import in.th.transitops.exception.ConflictException;
 import in.th.transitops.exception.ResourceNotFoundException;
 import in.th.transitops.repos.MaintenanceLogRepository;
 import in.th.transitops.repos.VehicleRepository;
-import jakarta.persistence.criteria.Join;
-import jakarta.persistence.criteria.JoinType;
+import in.th.transitops.security.TenantContext;
+import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 @Validated
@@ -35,32 +38,44 @@ public class MaintenanceService {
 
     private final MaintenanceLogRepository maintenanceLogRepository;
     private final VehicleRepository vehicleRepository;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public List<MaintenanceResponse> findAll(String search) {
-        Specification<MaintenanceLog> spec = (root, query, cb) -> {
-            if (search == null || search.isBlank()) {
-                return cb.conjunction();
-            }
-            String like = "%" + search.toLowerCase() + "%";
-            Join<MaintenanceLog, Vehicle> vehicle = root.join("vehicle", JoinType.LEFT);
-            return cb.or(
-                    cb.like(cb.lower(root.get("description").as(String.class)), like),
-                    cb.like(cb.lower(vehicle.get("regId").as(String.class)), like),
-                    cb.like(cb.lower(vehicle.get("model").as(String.class)), like)
-            );
-        };
-        return maintenanceLogRepository.findAll(spec).stream()
+        long companyId = tenantContext.currentCompanyId();
+        if (search == null || search.isBlank()) {
+            return maintenanceLogRepository.findByCompanyId(companyId).stream()
+                    .map(MaintenanceResponse::fromEntity)
+                    .toList();
+        }
+        List<Long> matchingVehicleIds = mongoTemplate.find(
+                        ResourceSpecs.buildQuery(
+                                ResourceSpecs.hasCompany(companyId),
+                                ResourceSpecs.search(search, "regId", "model")
+                        ),
+                        Vehicle.class
+                ).stream()
+                .map(Vehicle::getId)
+                .toList();
+
+        Criteria descMatch = Criteria.where("description").regex(Pattern.quote(search.trim()), "i");
+        Criteria searchCriteria = matchingVehicleIds.isEmpty()
+                ? descMatch
+                : new Criteria().orOperator(descMatch, Criteria.where("vehicleId").in(matchingVehicleIds));
+
+        Query query = ResourceSpecs.buildQuery(ResourceSpecs.hasCompany(companyId), searchCriteria);
+        return mongoTemplate.find(query, MaintenanceLog.class).stream()
                 .map(MaintenanceResponse::fromEntity)
                 .toList();
     }
 
     public MaintenanceResponse get(long id) {
-        return MaintenanceResponse.fromEntity(findEntity(id));
+        return MaintenanceResponse.fromEntity(findEntity(id, tenantContext.currentCompanyId()));
     }
 
-    @Transactional
     public MaintenanceResponse create(@Valid MaintenanceRequest request) {
-        Vehicle vehicle = vehicleRepository.findByIdForUpdate(request.vehicleId())
+        Company company = tenantContext.currentCompany();
+        Vehicle vehicle = vehicleRepository.findByIdAndCompanyId(request.vehicleId(), company.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", request.vehicleId()));
         if (vehicle.getStatus() == VehicleStatus.RETIRED) {
             throw new ConflictException("A retired vehicle cannot be sent to maintenance");
@@ -77,6 +92,7 @@ public class MaintenanceService {
                 : MaintenanceStatus.IN_SHOP;
 
         MaintenanceLog log = new MaintenanceLog();
+        log.setCompany(company);
         log.setVehicle(vehicle);
         log.setServiceType(request.serviceType());
         log.setDescription(request.description());
@@ -91,9 +107,9 @@ public class MaintenanceService {
         return MaintenanceResponse.fromEntity(maintenanceLogRepository.save(log));
     }
 
-    @Transactional
     public MaintenanceResponse update(long id, @Valid MaintenanceRequest request) {
-        MaintenanceLog log = findEntity(id);
+        long companyId = tenantContext.currentCompanyId();
+        MaintenanceLog log = findEntity(id, companyId);
         if (log.getStatus() == MaintenanceStatus.COMPLETED) {
             throw new ConflictException("Completed maintenance records cannot be updated");
         }
@@ -106,10 +122,9 @@ public class MaintenanceService {
         return MaintenanceResponse.fromEntity(maintenanceLogRepository.save(log));
     }
 
-    @Transactional
     public MaintenanceResponse close(long id, CloseMaintenanceRequest request) {
-        MaintenanceLog log = maintenanceLogRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
+        long companyId = tenantContext.currentCompanyId();
+        MaintenanceLog log = findEntity(id, companyId);
         if (log.getStatus() == MaintenanceStatus.COMPLETED) {
             throw new ConflictException("Maintenance record is already closed");
         }
@@ -120,7 +135,7 @@ public class MaintenanceService {
         log.setStatus(MaintenanceStatus.COMPLETED);
         log.setClosedAt(Instant.now());
 
-        Vehicle vehicle = vehicleRepository.findByIdForUpdate(log.getVehicle().getId())
+        Vehicle vehicle = vehicleRepository.findByIdAndCompanyId(log.getVehicle().getId(), companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", log.getVehicle().getId()));
         if (vehicle.getStatus() != VehicleStatus.RETIRED) {
             vehicle.setStatus(VehicleStatus.AVAILABLE);
@@ -129,16 +144,17 @@ public class MaintenanceService {
         return MaintenanceResponse.fromEntity(maintenanceLogRepository.save(log));
     }
 
-    @Transactional
     public void delete(long id) {
-        MaintenanceLog log = findEntity(id);
+        long companyId = tenantContext.currentCompanyId();
+        MaintenanceLog log = findEntity(id, companyId);
         if (log.getStatus() == MaintenanceStatus.IN_SHOP) {
-            vehicleRepository.findByIdForUpdate(log.getVehicle().getId()).ifPresent(vehicle -> {
-                if (vehicle.getStatus() != VehicleStatus.RETIRED) {
-                    vehicle.setStatus(VehicleStatus.AVAILABLE);
-                    vehicleRepository.save(vehicle);
-                }
-            });
+            vehicleRepository.findByIdAndCompanyId(log.getVehicle().getId(), companyId)
+                    .ifPresent(vehicle -> {
+                        if (vehicle.getStatus() != VehicleStatus.RETIRED) {
+                            vehicle.setStatus(VehicleStatus.AVAILABLE);
+                            vehicleRepository.save(vehicle);
+                        }
+                    });
         }
         maintenanceLogRepository.delete(log);
     }
@@ -147,8 +163,8 @@ public class MaintenanceService {
         return List.of(ServiceType.values());
     }
 
-    private MaintenanceLog findEntity(long id) {
-        return maintenanceLogRepository.findById(id)
+    private MaintenanceLog findEntity(long id, long companyId) {
+        return maintenanceLogRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 }

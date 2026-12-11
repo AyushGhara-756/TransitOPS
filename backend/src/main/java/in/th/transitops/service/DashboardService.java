@@ -9,10 +9,11 @@ import in.th.transitops.enums.VehicleStatus;
 import in.th.transitops.exception.BadRequestException;
 import in.th.transitops.repos.DriverRepository;
 import in.th.transitops.repos.TripRepository;
-import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.ResourceSpecs;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -28,24 +29,28 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DashboardService {
 
-    private final VehicleRepository vehicleRepository;
     private final TripRepository tripRepository;
     private final DriverRepository driverRepository;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public DashboardResponse summary(String vehicleType, String status, String region) {
-        Specification<Vehicle> spec = Specification
-                .where(ResourceSpecs.<Vehicle, String>equals("type", blankToNull(vehicleType)))
-                .and(ResourceSpecs.<Vehicle, String>equals("region", blankToNull(region)))
-                .and(ResourceSpecs.<Vehicle, VehicleStatus>equals("status", parseStatus(status)));
+        long companyId = tenantContext.currentCompanyId();
+        Query query = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(companyId),
+                ResourceSpecs.equalsIfPresent("type", blankToNull(vehicleType)),
+                ResourceSpecs.equalsIfPresent("region", blankToNull(region)),
+                ResourceSpecs.equalsIfPresent("status", parseStatus(status))
+        );
 
-        List<Vehicle> vehicles = vehicleRepository.findAll(spec);
+        List<Vehicle> vehicles = mongoTemplate.find(query, Vehicle.class);
         Set<Long> vehicleIds = vehicles.stream().map(Vehicle::getId).collect(Collectors.toSet());
         boolean filtered = blankToNull(vehicleType) != null
                 || blankToNull(status) != null
                 || blankToNull(region) != null;
 
-        List<Trip> dispatched = tripRepository.findByLifecycle(TripLifecycle.DISPATCHED);
-        List<Trip> drafts = tripRepository.findByLifecycle(TripLifecycle.DRAFT);
+        List<Trip> dispatched = tripRepository.findByCompanyIdAndLifecycle(companyId, TripLifecycle.DISPATCHED);
+        List<Trip> drafts = tripRepository.findByCompanyIdAndLifecycle(companyId, TripLifecycle.DRAFT);
         if (filtered) {
             dispatched = dispatched.stream()
                     .filter(trip -> vehicleIds.contains(trip.getVehicle().getId()))
@@ -58,7 +63,7 @@ public class DashboardService {
         long activeVehicles = count(vehicles, VehicleStatus.ON_TRIP);
         long availableVehicles = count(vehicles, VehicleStatus.AVAILABLE);
         long vehiclesInMaintenance = count(vehicles, VehicleStatus.IN_SHOP);
-        long driversOnDuty = driverRepository.countByStatus(DriverStatus.ON_TRIP);
+        long driversOnDuty = driverRepository.countByCompanyIdAndStatus(companyId, DriverStatus.ON_TRIP);
 
         double utilization = vehicles.isEmpty()
                 ? 0.0

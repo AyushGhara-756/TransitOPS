@@ -3,6 +3,7 @@ package in.th.transitops.service;
 import in.th.transitops.dto.DriverRequest;
 import in.th.transitops.dto.DriverResponse;
 import in.th.transitops.dto.DriverStatusSummary;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Driver;
 import in.th.transitops.enums.DriverStatus;
 import in.th.transitops.enums.TripLifecycle;
@@ -11,6 +12,7 @@ import in.th.transitops.exception.ConflictException;
 import in.th.transitops.exception.ResourceNotFoundException;
 import in.th.transitops.repos.DriverRepository;
 import in.th.transitops.repos.TripRepository;
+import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.CsvParser;
 import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.ConstraintViolation;
@@ -18,10 +20,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.web.PagedModel;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -42,31 +45,33 @@ public class DriverService {
     private final DriverRepository driverRepository;
     private final TripRepository tripRepository;
     private final Validator validator;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public Driver get(long id) {
-        return driverRepository.findById(id)
+        return driverRepository.findByIdAndCompanyId(id, tenantContext.currentCompanyId())
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 
     public Driver getForUpdate(long id) {
-        return driverRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
+        return get(id);
     }
 
     public DriverResponse getById(long id) {
-        return toResponse(get(id));
+        return toResponse(get(id), tenantContext.currentCompanyId());
     }
 
     public long countByStatus(DriverStatus status) {
-        return driverRepository.countByStatus(status);
+        return driverRepository.countByCompanyIdAndStatus(tenantContext.currentCompanyId(), status);
     }
 
     public DriverStatusSummary statusSummary() {
+        long companyId = tenantContext.currentCompanyId();
         return new DriverStatusSummary(
-                driverRepository.countByStatus(DriverStatus.AVAILABLE),
-                driverRepository.countByStatus(DriverStatus.ON_TRIP),
-                driverRepository.countByStatus(DriverStatus.OFF_DUTY),
-                driverRepository.countByStatus(DriverStatus.SUSPENDED)
+                driverRepository.countByCompanyIdAndStatus(companyId, DriverStatus.AVAILABLE),
+                driverRepository.countByCompanyIdAndStatus(companyId, DriverStatus.ON_TRIP),
+                driverRepository.countByCompanyIdAndStatus(companyId, DriverStatus.OFF_DUTY),
+                driverRepository.countByCompanyIdAndStatus(companyId, DriverStatus.SUSPENDED)
         );
     }
 
@@ -75,8 +80,9 @@ public class DriverService {
         if (stat == null) {
             return List.of();
         }
-        return driverRepository.findByStatus(stat).stream()
-                .map(this::toResponse)
+        long companyId = tenantContext.currentCompanyId();
+        return driverRepository.findByCompanyIdAndStatus(companyId, stat).stream()
+                .map(driver -> toResponse(driver, companyId))
                 .toList();
     }
 
@@ -86,24 +92,27 @@ public class DriverService {
             Boolean licenseValid,
             Pageable pageable
     ) {
-        Specification<Driver> spec = Specification
-                .where(ResourceSpecs.<Driver>search(search, "name", "licenseNo"))
-                .and(ResourceSpecs.<Driver, DriverStatus>equals("status", parseStatus(status)));
-
-        if (Boolean.TRUE.equals(licenseValid)) {
-            spec = spec.and((root, query, cb) ->
-                    cb.greaterThanOrEqualTo(root.get("expiry"), LocalDate.now()));
-        }
-        return new PagedModel<>(driverRepository.findAll(spec, pageable)
-                .map(this::toResponse));
+        long companyId = tenantContext.currentCompanyId();
+        Criteria expiryCriteria = Boolean.TRUE.equals(licenseValid)
+                ? Criteria.where("expiry").gte(LocalDate.now())
+                : null;
+        Query query = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(companyId),
+                ResourceSpecs.search(search, "name", "licenseNo"),
+                ResourceSpecs.equalsIfPresent("status", parseStatus(status)),
+                expiryCriteria
+        );
+        return new PagedModel<>(ResourceSpecs.findPage(mongoTemplate, query, pageable, Driver.class)
+                .map(driver -> toResponse(driver, companyId)));
     }
 
-    private DriverResponse toResponse(Driver driver) {
-        long total = tripRepository.countByDriverId(driver.getId());
+    private DriverResponse toResponse(Driver driver, long companyId) {
+        long total = tripRepository.countByCompanyIdAndDriverId(companyId, driver.getId());
         if (total == 0) {
             return DriverResponse.fromEntity(driver, 100);
         }
-        long completed = tripRepository.countByDriverIdAndLifecycle(driver.getId(), TripLifecycle.COMPLETED);
+        long completed = tripRepository.countByCompanyIdAndDriverIdAndLifecycle(
+                companyId, driver.getId(), TripLifecycle.COMPLETED);
         int pct = (int) Math.round((completed * 100.0) / total);
         return DriverResponse.fromEntity(driver, pct);
     }
@@ -122,17 +131,20 @@ public class DriverService {
         }
     }
 
-    @Transactional
     public DriverResponse create(@Valid DriverRequest request) {
-        assertLicenseAvailable(request.licenseNo(), null);
-        return DriverResponse.fromEntity(driverRepository.save(request.toEntity()));
+        Company company = tenantContext.currentCompany();
+        assertLicenseAvailable(request.licenseNo(), company.getId(), null);
+        Driver driver = request.toEntity();
+        driver.setCompany(company);
+        return DriverResponse.fromEntity(driverRepository.save(driver));
     }
 
-    @Transactional
     public List<Driver> createFromCsv(MultipartFile file) {
+        Company company = tenantContext.currentCompany();
         List<Driver> drivers = new CsvParser().extractCsv(file, Driver.class);
         Set<String> seen = new HashSet<>();
         for (Driver driver : drivers) {
+            driver.setCompany(company);
             Set<ConstraintViolation<Driver>> violations = validator.validate(driver);
             if (!violations.isEmpty()) {
                 String message = violations.stream()
@@ -148,32 +160,31 @@ public class DriverService {
                 throw new ConflictException(
                         "Driver with license number " + driver.getLicenseNo() + " appears more than once in the CSV");
             }
-            assertLicenseAvailable(driver.getLicenseNo(), null);
+            assertLicenseAvailable(driver.getLicenseNo(), company.getId(), null);
         }
         return driverRepository.saveAll(drivers);
     }
 
-    @Transactional
     public DriverResponse update(long id, @Valid DriverRequest request) {
+        long companyId = tenantContext.currentCompanyId();
         Driver driver = get(id);
         if (!Objects.equals(driver.getLicenseNo(), request.licenseNo())) {
-            assertLicenseAvailable(request.licenseNo(), id);
+            assertLicenseAvailable(request.licenseNo(), companyId, id);
         }
         request.applyTo(driver);
-        return DriverResponse.fromEntity(driverRepository.save(driver));
+        return toResponse(driverRepository.save(driver), companyId);
     }
 
-    @Transactional
     public void delete(long id) {
         Driver driver = get(id);
         if (driver.getStatus() == DriverStatus.ON_TRIP) {
             throw new ConflictException("A driver on a trip cannot be deleted");
         }
-        driverRepository.deleteById(id);
+        driverRepository.delete(driver);
     }
 
-    private void assertLicenseAvailable(String licenseNo, Long excludedId) {
-        driverRepository.findByLicenseNo(licenseNo)
+    private void assertLicenseAvailable(String licenseNo, long companyId, Long excludedId) {
+        driverRepository.findByLicenseNoAndCompanyId(licenseNo, companyId)
                 .filter(existing -> excludedId == null || existing.getId() != excludedId)
                 .ifPresent(existing -> {
                     throw new ConflictException("Driver with license number " + licenseNo + " already exists");

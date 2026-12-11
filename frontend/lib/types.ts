@@ -192,7 +192,18 @@ export interface SessionUser {
   name: string;
   email: string;
   role: Role;
+  companyId?: number;
+  companyName?: string;
+  companyCode?: string;
   password?: string | null;
+}
+
+export interface Company {
+  id: number;
+  companyCode: string;
+  name: string;
+  contactEmail?: string | null;
+  createdAt: string;
 }
 
 export type User = SessionUser;

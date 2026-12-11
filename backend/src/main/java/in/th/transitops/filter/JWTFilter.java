@@ -1,5 +1,6 @@
 package in.th.transitops.filter;
 
+import in.th.transitops.entity.Users;
 import in.th.transitops.service.JWTService;
 import in.th.transitops.service.TokenBlacklistService;
 import in.th.transitops.service.UserService;
@@ -42,7 +43,11 @@ public class JWTFilter extends OncePerRequestFilter {
                     if (username != null && service.validateAccessToken(token, null)) {
                         UserDetails userdetails = context.getBean(UserService.class)
                                 .loadUserByUsername(username);
-                        if (service.validateAccessToken(token, userdetails)) {
+                        Long tokenCompanyId = service.extractCompanyId(token);
+                        boolean companyMatches = !(userdetails instanceof Users appUser)
+                                || tokenCompanyId == null
+                                || (appUser.getCompany() != null && appUser.getCompany().getId() == tokenCompanyId);
+                        if (companyMatches && service.validateAccessToken(token, userdetails)) {
                             UsernamePasswordAuthenticationToken authToken =
                                     new UsernamePasswordAuthenticationToken(
                                             userdetails, null, userdetails.getAuthorities());

@@ -4,6 +4,8 @@ import in.th.transitops.dto.AnalyticsKpisResponse;
 import in.th.transitops.dto.CostliestVehicle;
 import in.th.transitops.dto.MonthlyRevenuePoint;
 import in.th.transitops.dto.VehicleCostResponse;
+import in.th.transitops.entity.FuelLog;
+import in.th.transitops.entity.MaintenanceLog;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Vehicle;
 import in.th.transitops.enums.TripLifecycle;
@@ -13,6 +15,7 @@ import in.th.transitops.repos.FuelLogRepository;
 import in.th.transitops.repos.MaintenanceLogRepository;
 import in.th.transitops.repos.TripRepository;
 import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -38,33 +41,37 @@ public class AnalyticsService {
     private final TripRepository tripRepository;
     private final FuelLogRepository fuelLogRepository;
     private final MaintenanceLogRepository maintenanceLogRepository;
+    private final TenantContext tenantContext;
 
     public AnalyticsKpisResponse kpis() {
-        List<Trip> completedTrips = completedTrips();
+        long companyId = tenantContext.currentCompanyId();
+        List<Trip> completedTrips = completedTrips(companyId);
+        List<FuelLog> companyFuelLogs = fuelLogRepository.findByCompanyId(companyId);
+        List<MaintenanceLog> companyMaintenanceLogs = maintenanceLogRepository.findByCompanyId(companyId);
 
         BigDecimal distance = sum(completedTrips, Trip::getPlannedDistance);
         BigDecimal tripFuel = sum(completedTrips, Trip::getFuelConsumed);
         BigDecimal fuel = tripFuel.signum() > 0
                 ? tripFuel
-                : nullToZero(fuelLogRepository.sumLiters());
+                : sum(companyFuelLogs, FuelLog::getLiters);
         BigDecimal fuelEfficiency = fuel.signum() > 0
                 ? distance.divide(fuel, 2, RoundingMode.HALF_UP)
                 : ZERO;
 
-        long totalVehicles = vehicleRepository.count();
-        long activeVehicles = vehicleRepository.countByStatus(VehicleStatus.ON_TRIP);
+        long totalVehicles = vehicleRepository.countByCompanyId(companyId);
+        long activeVehicles = vehicleRepository.countByCompanyIdAndStatus(companyId, VehicleStatus.ON_TRIP);
         BigDecimal utilization = totalVehicles == 0
                 ? ZERO
                 : BigDecimal.valueOf(activeVehicles)
                         .multiply(HUNDRED)
                         .divide(BigDecimal.valueOf(totalVehicles), 2, RoundingMode.HALF_UP);
 
-        BigDecimal fuelCost = nullToZero(fuelLogRepository.sumCost());
-        BigDecimal maintenanceCost = nullToZero(maintenanceLogRepository.sumCost());
+        BigDecimal fuelCost = sum(companyFuelLogs, FuelLog::getCost);
+        BigDecimal maintenanceCost = sum(companyMaintenanceLogs, MaintenanceLog::getCost);
         BigDecimal operationalCost = fuelCost.add(maintenanceCost);
 
         BigDecimal revenue = sum(completedTrips, Trip::getRevenue);
-        BigDecimal acquisitionCost = vehicleRepository.findAll().stream()
+        BigDecimal acquisitionCost = vehicleRepository.findByCompanyId(companyId).stream()
                 .map(Vehicle::getAcquisitionCost)
                 .map(AnalyticsService::nullToZero)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -78,8 +85,9 @@ public class AnalyticsService {
     }
 
     public List<MonthlyRevenuePoint> monthlyRevenue() {
+        long companyId = tenantContext.currentCompanyId();
         Map<YearMonth, BigDecimal> revenueByMonth = new TreeMap<>();
-        for (Trip trip : completedTrips()) {
+        for (Trip trip : completedTrips(companyId)) {
             Instant completedAt = trip.getCompletedAt() != null
                     ? trip.getCompletedAt()
                     : trip.getDispatchedAt();
@@ -95,11 +103,12 @@ public class AnalyticsService {
     }
 
     public List<CostliestVehicle> topCostliestVehicles(int limit) {
+        long companyId = tenantContext.currentCompanyId();
         int cappedLimit = Math.min(Math.max(limit, 1), 50);
-        return vehicleRepository.findAll().stream()
+        return vehicleRepository.findByCompanyId(companyId).stream()
                 .map(vehicle -> new CostliestVehicle(
                         vehicle.getRegId(),
-                        toCostResponse(vehicle).totalOperationalCost()))
+                        toCostResponse(vehicle, companyId).totalOperationalCost()))
                 .filter(item -> item.cost().signum() > 0)
                 .sorted((left, right) -> {
                     int byCost = right.cost().compareTo(left.cost());
@@ -110,8 +119,9 @@ public class AnalyticsService {
     }
 
     public List<VehicleCostResponse> vehicleCosts() {
-        return vehicleRepository.findAll().stream()
-                .map(this::toCostResponse)
+        long companyId = tenantContext.currentCompanyId();
+        return vehicleRepository.findByCompanyId(companyId).stream()
+                .map(vehicle -> toCostResponse(vehicle, companyId))
                 .sorted(Comparator.comparing(
                         VehicleCostResponse::regId,
                         Comparator.nullsLast(Comparator.naturalOrder())))
@@ -119,14 +129,19 @@ public class AnalyticsService {
     }
 
     public VehicleCostResponse vehicleCost(long id) {
-        Vehicle vehicle = vehicleRepository.findById(id)
+        long companyId = tenantContext.currentCompanyId();
+        Vehicle vehicle = vehicleRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", id));
-        return toCostResponse(vehicle);
+        return toCostResponse(vehicle, companyId);
     }
 
-    private VehicleCostResponse toCostResponse(Vehicle vehicle) {
-        BigDecimal fuelCost = nullToZero(fuelLogRepository.sumCostByVehicle(vehicle.getId()));
-        BigDecimal maintenanceCost = nullToZero(maintenanceLogRepository.sumCostByVehicle(vehicle.getId()));
+    private VehicleCostResponse toCostResponse(Vehicle vehicle, long companyId) {
+        BigDecimal fuelCost = sum(
+                fuelLogRepository.findByCompanyIdAndVehicleId(companyId, vehicle.getId()),
+                FuelLog::getCost);
+        BigDecimal maintenanceCost = sum(
+                maintenanceLogRepository.findByCompanyIdAndVehicleId(companyId, vehicle.getId()),
+                MaintenanceLog::getCost);
         return new VehicleCostResponse(
                 vehicle.getId(),
                 vehicle.getRegId(),
@@ -137,12 +152,12 @@ public class AnalyticsService {
         );
     }
 
-    private List<Trip> completedTrips() {
-        return tripRepository.findByLifecycle(TripLifecycle.COMPLETED);
+    private List<Trip> completedTrips(long companyId) {
+        return tripRepository.findByCompanyIdAndLifecycle(companyId, TripLifecycle.COMPLETED);
     }
 
-    private static BigDecimal sum(List<Trip> trips, Function<Trip, BigDecimal> mapper) {
-        return trips.stream()
+    private static <T> BigDecimal sum(List<T> items, Function<T, BigDecimal> mapper) {
+        return items.stream()
                 .map(mapper)
                 .map(AnalyticsService::nullToZero)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);

@@ -25,7 +25,19 @@ interface AuthContextValue {
   user: SessionUser | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<SessionUser>;
-  register: (name: string, email: string, password: string) => Promise<SessionUser>;
+  register: (
+    name: string,
+    email: string,
+    password: string,
+    companyCode: string
+  ) => Promise<SessionUser>;
+  registerCompany: (
+    companyName: string,
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<SessionUser>;
+  refreshUser: () => Promise<SessionUser | null>;
   logout: () => Promise<void>;
 }
 
@@ -77,25 +89,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [pathname, router]);
 
-  const login = useCallback(
-    async (email: string, password: string): Promise<SessionUser> => {
-      const payload = {
-        email: email.trim(),
-        password,
-      };
-
-      const res = await apiFetchWithResponse<SessionUser>(API_ENDPOINTS.auth.login, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-
+  const applyAuthResponse = useCallback(
+    (res: { data: SessionUser; headers: Headers }) => {
       const { accessToken, refreshToken } = extractTokensFromHeaders(res.headers);
       if (accessToken) {
         setTokens(accessToken, refreshToken);
       } else if ((res.data as unknown as { token?: string })?.token) {
         setTokens((res.data as unknown as { token: string }).token, null);
       }
-
       const returnedUser = res.data;
       setStoredUser(returnedUser);
       setUser(returnedUser);
@@ -103,36 +104,77 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return returnedUser;
     },
     [router]
+  );
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<SessionUser> => {
+      const res = await apiFetchWithResponse<SessionUser>(API_ENDPOINTS.auth.login, {
+        method: "POST",
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
+      });
+      return applyAuthResponse(res);
+    },
+    [applyAuthResponse]
   );
 
   const registerUser = useCallback(
-    async (name: string, email: string, password: string): Promise<SessionUser> => {
-      const payload = {
-        name: name.trim(),
-        email: email.trim(),
-        password,
-      };
-
+    async (
+      name: string,
+      email: string,
+      password: string,
+      companyCode: string
+    ): Promise<SessionUser> => {
       const res = await apiFetchWithResponse<SessionUser>(API_ENDPOINTS.auth.register, {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          companyCode: companyCode.trim().toUpperCase(),
+        }),
       });
-
-      const { accessToken, refreshToken } = extractTokensFromHeaders(res.headers);
-      if (accessToken) {
-        setTokens(accessToken, refreshToken);
-      } else if ((res.data as unknown as { token?: string })?.token) {
-        setTokens((res.data as unknown as { token: string }).token, null);
-      }
-
-      const returnedUser = res.data;
-      setStoredUser(returnedUser);
-      setUser(returnedUser);
-      router.replace("/dashboard");
-      return returnedUser;
+      return applyAuthResponse(res);
     },
-    [router]
+    [applyAuthResponse]
   );
+
+  const registerCompany = useCallback(
+    async (
+      companyName: string,
+      name: string,
+      email: string,
+      password: string
+    ): Promise<SessionUser> => {
+      const res = await apiFetchWithResponse<SessionUser>(
+        API_ENDPOINTS.auth.registerCompany,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            companyName: companyName.trim(),
+            name: name.trim(),
+            email: email.trim(),
+            password,
+          }),
+        }
+      );
+      return applyAuthResponse(res);
+    },
+    [applyAuthResponse]
+  );
+
+  const refreshUser = useCallback(async (): Promise<SessionUser | null> => {
+    try {
+      const fresh = await apiFetch<SessionUser>(API_ENDPOINTS.auth.me);
+      setUser(fresh);
+      setStoredUser(fresh);
+      return fresh;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const logout = useCallback(async () => {
     const refreshToken = getRefreshToken();
@@ -150,7 +192,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [router]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register: registerUser, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        register: registerUser,
+        registerCompany,
+        refreshUser,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

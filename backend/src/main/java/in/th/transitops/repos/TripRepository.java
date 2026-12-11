@@ -2,35 +2,29 @@ package in.th.transitops.repos;
 
 import in.th.transitops.entity.Trip;
 import in.th.transitops.enums.TripLifecycle;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
 import java.util.Optional;
 
-public interface TripRepository extends JpaRepository<Trip, Long>, JpaSpecificationExecutor<Trip> {
+public interface TripRepository extends MongoRepository<Trip, Long> {
 
-    List<Trip> findByLifecycle(TripLifecycle lifecycle);
+    List<Trip> findByCompanyId(long companyId);
 
-    long countByLifecycle(TripLifecycle lifecycle);
+    List<Trip> findByCompanyIdAndLifecycle(long companyId, TripLifecycle lifecycle);
 
-    long countByDriverId(long driverId);
+    long countByCompanyIdAndLifecycle(long companyId, TripLifecycle lifecycle);
 
-    long countByDriverIdAndLifecycle(long driverId, TripLifecycle lifecycle);
+    long countByCompanyIdAndDriverId(long companyId, long driverId);
 
-    List<Trip> findByLifecycleInOrderByIdDesc(List<TripLifecycle> lifecycles);
+    long countByCompanyIdAndDriverIdAndLifecycle(long companyId, long driverId, TripLifecycle lifecycle);
 
-    List<Trip> findByLifecycleOrderByIdDesc(TripLifecycle lifecycle, Pageable pageable);
+    Optional<Trip> findByIdAndCompanyId(long id, long companyId);
 
-    @Query("SELECT t FROM Trip t ORDER BY t.id DESC")
-    List<Trip> findRecent(Pageable pageable);
+    List<Trip> findByCompanyIdAndLifecycleInOrderByIdDesc(long companyId, List<TripLifecycle> lifecycles);
 
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT t FROM Trip t WHERE t.id = :id")
-    Optional<Trip> findByIdForUpdate(@Param("id") long id);
+    List<Trip> findByCompanyIdAndLifecycleOrderByIdDesc(long companyId, TripLifecycle lifecycle, Pageable pageable);
+
+    List<Trip> findByCompanyIdOrderByIdDesc(long companyId, Pageable pageable);
 }

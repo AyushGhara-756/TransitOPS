@@ -18,6 +18,7 @@ import java.util.function.Function;
 public class JWTService {
 
     public static final String TOKEN_TYPE_CLAIM = "type";
+    public static final String COMPANY_ID_CLAIM = "COMPANY_ID";
     public static final String ACCESS_TYPE = "access";
     public static final String REFRESH_TYPE = "refresh";
 
@@ -39,17 +40,28 @@ public class JWTService {
     }
 
     public String createAccessToken(String username, String role) {
-        return createToken(username, role, ACCESS_TYPE, accessTtlMs);
+        return createToken(username, role, null, ACCESS_TYPE, accessTtlMs);
+    }
+
+    public String createAccessToken(String username, String role, long companyId) {
+        return createToken(username, role, companyId, ACCESS_TYPE, accessTtlMs);
     }
 
     public String createRefreshToken(String username, String role) {
-        return createToken(username, role, REFRESH_TYPE, refreshTtlMs);
+        return createToken(username, role, null, REFRESH_TYPE, refreshTtlMs);
     }
 
-    private String createToken(String username, String role, String type, long ttlMs) {
+    public String createRefreshToken(String username, String role, long companyId) {
+        return createToken(username, role, companyId, REFRESH_TYPE, refreshTtlMs);
+    }
+
+    private String createToken(String username, String role, Long companyId, String type, long ttlMs) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("ROLE", role);
         claims.put(TOKEN_TYPE_CLAIM, type);
+        if (companyId != null) {
+            claims.put(COMPANY_ID_CLAIM, companyId);
+        }
         long now = System.currentTimeMillis();
         return Jwts.builder()
                 .claims(claims)
@@ -95,6 +107,13 @@ public class JWTService {
 
     public String extractRole(String token) {
         return extractClaim(token, claims -> claims.get("ROLE", String.class));
+    }
+
+    public Long extractCompanyId(String token) {
+        return extractClaim(token, claims -> {
+            Object raw = claims.get(COMPANY_ID_CLAIM);
+            return raw instanceof Number number ? number.longValue() : null;
+        });
     }
 
     public String extractTokenType(String token) {

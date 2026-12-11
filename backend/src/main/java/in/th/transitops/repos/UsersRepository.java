@@ -1,14 +1,19 @@
 package in.th.transitops.repos;
 
 import in.th.transitops.entity.Users;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
+import java.util.List;
 import java.util.Optional;
 
-@Repository
-public interface UsersRepository extends JpaRepository<Users, Long> {
+public interface UsersRepository extends MongoRepository<Users, Long> {
     Optional<Users> findByEmail(String email);
 
     boolean existsByEmail(String email);
+
+    List<Users> findByCompanyIdOrderByIdAsc(long companyId);
+
+    Optional<Users> findByIdAndCompanyId(long id, long companyId);
+
+    long countByCompanyId(long companyId);
 }

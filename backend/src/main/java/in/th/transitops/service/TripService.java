@@ -4,6 +4,7 @@ import in.th.transitops.dto.CompleteTripRequest;
 import in.th.transitops.dto.TripCsvRow;
 import in.th.transitops.dto.TripRequest;
 import in.th.transitops.dto.TripResponse;
+import in.th.transitops.entity.Company;
 import in.th.transitops.entity.Driver;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Vehicle;
@@ -16,16 +17,17 @@ import in.th.transitops.exception.ResourceNotFoundException;
 import in.th.transitops.repos.DriverRepository;
 import in.th.transitops.repos.TripRepository;
 import in.th.transitops.repos.VehicleRepository;
+import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.CsvParser;
 import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.web.PagedModel;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -49,15 +51,18 @@ public class TripService {
     private final TripRepository tripRepository;
     private final VehicleRepository vehicleRepository;
     private final DriverRepository driverRepository;
+    private final TenantContext tenantContext;
+    private final MongoTemplate mongoTemplate;
 
     public List<TripResponse> getAll() {
-        return tripRepository.findAll().stream()
+        return tripRepository.findByCompanyId(tenantContext.currentCompanyId()).stream()
                 .map(TripResponse::fromEntity)
                 .toList();
     }
 
     public List<TripResponse> getLive() {
-        return tripRepository.findByLifecycleInOrderByIdDesc(
+        return tripRepository.findByCompanyIdAndLifecycleInOrderByIdDesc(
+                        tenantContext.currentCompanyId(),
                         List.of(TripLifecycle.DISPATCHED, TripLifecycle.DRAFT)).stream()
                 .map(this::toResponseWithEta)
                 .toList();
@@ -65,47 +70,54 @@ public class TripService {
 
     public List<TripResponse> recent(int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 50));
-        return tripRepository.findRecent(PageRequest.of(0, safeLimit)).stream()
+        return tripRepository.findByCompanyIdOrderByIdDesc(
+                        tenantContext.currentCompanyId(),
+                        PageRequest.of(0, safeLimit)).stream()
                 .map(this::toResponseWithEta)
                 .toList();
     }
 
     public PagedModel<TripResponse> findAll(String search, String status, Pageable pageable) {
-        Specification<Trip> spec = Specification
-                .where(ResourceSpecs.<Trip>search(search, "source", "destination"))
-                .and(ResourceSpecs.<Trip, TripLifecycle>equals("lifecycle", parseStatus(status)));
-        return new PagedModel<>(tripRepository.findAll(spec, pageable)
+        Query query = ResourceSpecs.buildQuery(
+                ResourceSpecs.hasCompany(tenantContext.currentCompanyId()),
+                ResourceSpecs.search(search, "source", "destination"),
+                ResourceSpecs.equalsIfPresent("lifecycle", parseStatus(status))
+        );
+        return new PagedModel<>(ResourceSpecs.findPage(mongoTemplate, query, pageable, Trip.class)
                 .map(TripResponse::fromEntity));
     }
 
     public TripResponse getById(long id) {
-        return toResponseWithEta(findEntity(id));
+        return toResponseWithEta(findEntity(id, tenantContext.currentCompanyId()));
     }
 
     public List<Trip> findByActiveAndPending() {
+        long companyId = tenantContext.currentCompanyId();
         List<Trip> trips = new ArrayList<>(
-                tripRepository.findByLifecycleOrderByIdDesc(TripLifecycle.DISPATCHED, PageRequest.of(0, 1000)));
-        trips.addAll(tripRepository.findByLifecycle(TripLifecycle.DRAFT));
+                tripRepository.findByCompanyIdAndLifecycleOrderByIdDesc(
+                        companyId, TripLifecycle.DISPATCHED, PageRequest.of(0, 1000)));
+        trips.addAll(tripRepository.findByCompanyIdAndLifecycle(companyId, TripLifecycle.DRAFT));
         return trips;
     }
 
-    @Transactional
     public TripResponse create(@Valid TripRequest request) {
+        Company company = tenantContext.currentCompany();
         validateCargo(request.weight());
-        Vehicle vehicle = getVehicle(request.vehicleId());
-        Driver driver = getDriver(request.driverId());
+        Vehicle vehicle = getVehicle(request.vehicleId(), company.getId());
+        Driver driver = getDriver(request.driverId(), company.getId());
         assertVehicleSelectable(vehicle);
         assertDriverAssignable(driver);
         assertCargoFits(request.weight(), vehicle);
 
         Trip trip = new Trip();
+        trip.setCompany(company);
         applyRequest(trip, request, vehicle, driver);
         trip.setLifecycle(TripLifecycle.DRAFT);
         return TripResponse.fromEntity(tripRepository.save(trip));
     }
 
-    @Transactional
     public List<Trip> createFromCsv(MultipartFile file) {
+        Company company = tenantContext.currentCompany();
         List<TripCsvRow> rows = new CsvParser().extractCsv(file, TripCsvRow.class);
         List<Trip> trips = new ArrayList<>();
         int rowNumber = 1;
@@ -114,8 +126,8 @@ public class TripService {
             if (isBlank(row.getSource()) || isBlank(row.getDestination())) {
                 throw new BadRequestException("CSV row " + rowNumber + ": source and destination are required");
             }
-            Vehicle vehicle = resolveCsvVehicle(row, rowNumber);
-            Driver driver = resolveCsvDriver(row, rowNumber);
+            Vehicle vehicle = resolveCsvVehicle(row, rowNumber, company.getId());
+            Driver driver = resolveCsvDriver(row, rowNumber, company.getId());
             BigDecimal weight = row.getWeight() != null ? row.getWeight() : row.getCargoWeight();
             BigDecimal distance = row.getPlannedDistance() != null ? row.getPlannedDistance() : row.getDistance();
             validateCargo(weight);
@@ -124,6 +136,7 @@ public class TripService {
             assertCargoFits(weight, vehicle);
 
             Trip trip = new Trip();
+            trip.setCompany(company);
             trip.setSource(row.getSource().trim());
             trip.setDestination(row.getDestination().trim());
             trip.setVehicle(vehicle);
@@ -136,10 +149,10 @@ public class TripService {
         return tripRepository.saveAll(trips);
     }
 
-    private Vehicle resolveCsvVehicle(TripCsvRow row, int rowNumber) {
+    private Vehicle resolveCsvVehicle(TripCsvRow row, int rowNumber, long companyId) {
         String regId = firstNonBlank(row.getVehicleRegId(), row.getRegId());
         if (!isBlank(regId)) {
-            return vehicleRepository.findByRegId(regId.trim())
+            return vehicleRepository.findByRegIdAndCompanyId(regId.trim(), companyId)
                     .orElseThrow(() -> new BadRequestException(
                             "CSV row " + rowNumber + ": unknown vehicle registration " + regId));
         }
@@ -147,13 +160,13 @@ public class TripService {
         if (id == null) {
             throw new BadRequestException("CSV row " + rowNumber + ": vehicleRegId or vehicleId is required");
         }
-        return getVehicle(id);
+        return getVehicle(id, companyId);
     }
 
-    private Driver resolveCsvDriver(TripCsvRow row, int rowNumber) {
+    private Driver resolveCsvDriver(TripCsvRow row, int rowNumber, long companyId) {
         String license = firstNonBlank(row.getDriverLicenseNo(), row.getLicenseNo());
         if (!isBlank(license)) {
-            return driverRepository.findByLicenseNo(license.trim())
+            return driverRepository.findByLicenseNoAndCompanyId(license.trim(), companyId)
                     .orElseThrow(() -> new BadRequestException(
                             "CSV row " + rowNumber + ": unknown driver license " + license));
         }
@@ -161,7 +174,7 @@ public class TripService {
         if (id == null) {
             throw new BadRequestException("CSV row " + rowNumber + ": driverLicenseNo or driverId is required");
         }
-        return getDriver(id);
+        return getDriver(id, companyId);
     }
 
     private String firstNonBlank(String first, String second) {
@@ -172,15 +185,15 @@ public class TripService {
         return value == null || value.isBlank();
     }
 
-    @Transactional
     public TripResponse update(long id, @Valid TripRequest request) {
-        Trip trip = findEntity(id);
+        long companyId = tenantContext.currentCompanyId();
+        Trip trip = findEntity(id, companyId);
         if (trip.getLifecycle() != TripLifecycle.DRAFT) {
             throw new ConflictException("Only draft trips can be updated");
         }
         validateCargo(request.weight());
-        Vehicle vehicle = getVehicle(request.vehicleId());
-        Driver driver = getDriver(request.driverId());
+        Vehicle vehicle = getVehicle(request.vehicleId(), companyId);
+        Driver driver = getDriver(request.driverId(), companyId);
         assertVehicleSelectable(vehicle);
         assertDriverAssignable(driver);
         assertCargoFits(request.weight(), vehicle);
@@ -188,17 +201,15 @@ public class TripService {
         return TripResponse.fromEntity(tripRepository.save(trip));
     }
 
-    @Transactional
     public TripResponse dispatch(long id) {
-        Trip trip = findEntityForUpdate(id);
+        long companyId = tenantContext.currentCompanyId();
+        Trip trip = findEntity(id, companyId);
         if (trip.getLifecycle() != TripLifecycle.DRAFT) {
             throw new ConflictException("Only draft trips can be dispatched");
         }
 
-        Vehicle vehicle = vehicleRepository.findByIdForUpdate(trip.getVehicle().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", trip.getVehicle().getId()));
-        Driver driver = driverRepository.findByIdForUpdate(trip.getDriver().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Driver", trip.getDriver().getId()));
+        Vehicle vehicle = getVehicle(trip.getVehicle().getId(), companyId);
+        Driver driver = getDriver(trip.getDriver().getId(), companyId);
         assertVehicleAssignable(vehicle);
         assertDriverAssignable(driver);
         assertCargoFits(trip.getWeight(), vehicle);
@@ -210,20 +221,18 @@ public class TripService {
 
         vehicleRepository.save(vehicle);
         driverRepository.save(driver);
-        return TripResponse.fromEntity(tripRepository.save(trip));
+        return toResponseWithEta(tripRepository.save(trip));
     }
 
-    @Transactional
     public TripResponse complete(long id, CompleteTripRequest request) {
-        Trip trip = findEntityForUpdate(id);
+        long companyId = tenantContext.currentCompanyId();
+        Trip trip = findEntity(id, companyId);
         if (trip.getLifecycle() != TripLifecycle.DISPATCHED) {
             throw new ConflictException("Only dispatched trips can be completed");
         }
 
-        Vehicle vehicle = vehicleRepository.findByIdForUpdate(trip.getVehicle().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Vehicle", trip.getVehicle().getId()));
-        Driver driver = driverRepository.findByIdForUpdate(trip.getDriver().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Driver", trip.getDriver().getId()));
+        Vehicle vehicle = getVehicle(trip.getVehicle().getId(), companyId);
+        Driver driver = getDriver(trip.getDriver().getId(), companyId);
 
         if (request != null) {
             if (request.finalOdometer() != null) {
@@ -251,30 +260,31 @@ public class TripService {
         return TripResponse.fromEntity(tripRepository.save(trip));
     }
 
-    @Transactional
     public TripResponse cancel(long id) {
-        Trip trip = findEntityForUpdate(id);
+        long companyId = tenantContext.currentCompanyId();
+        Trip trip = findEntity(id, companyId);
         if (trip.getLifecycle() != TripLifecycle.DRAFT && trip.getLifecycle() != TripLifecycle.DISPATCHED) {
             throw new ConflictException("Only draft or dispatched trips can be cancelled");
         }
 
         if (trip.getLifecycle() == TripLifecycle.DISPATCHED) {
-            vehicleRepository.findByIdForUpdate(trip.getVehicle().getId()).ifPresent(vehicle -> {
-                vehicle.setStatus(VehicleStatus.AVAILABLE);
-                vehicleRepository.save(vehicle);
-            });
-            driverRepository.findByIdForUpdate(trip.getDriver().getId()).ifPresent(driver -> {
-                driver.setStatus(DriverStatus.AVAILABLE);
-                driverRepository.save(driver);
-            });
+            vehicleRepository.findByIdAndCompanyId(trip.getVehicle().getId(), companyId)
+                    .ifPresent(vehicle -> {
+                        vehicle.setStatus(VehicleStatus.AVAILABLE);
+                        vehicleRepository.save(vehicle);
+                    });
+            driverRepository.findByIdAndCompanyId(trip.getDriver().getId(), companyId)
+                    .ifPresent(driver -> {
+                        driver.setStatus(DriverStatus.AVAILABLE);
+                        driverRepository.save(driver);
+                    });
         }
         trip.setLifecycle(TripLifecycle.CANCELLED);
         return TripResponse.fromEntity(tripRepository.save(trip));
     }
 
-    @Transactional
     public void delete(long id) {
-        Trip trip = findEntity(id);
+        Trip trip = findEntity(id, tenantContext.currentCompanyId());
         if (trip.getLifecycle() != TripLifecycle.DRAFT) {
             throw new ConflictException("Only draft trips can be deleted");
         }
@@ -327,23 +337,18 @@ public class TripService {
         }
     }
 
-    private Vehicle getVehicle(long id) {
-        return vehicleRepository.findById(id)
+    private Vehicle getVehicle(long id, long companyId) {
+        return vehicleRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle", id));
     }
 
-    private Driver getDriver(long id) {
-        return driverRepository.findById(id)
+    private Driver getDriver(long id, long companyId) {
+        return driverRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Driver", id));
     }
 
-    private Trip findEntity(long id) {
-        return tripRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
-    }
-
-    private Trip findEntityForUpdate(long id) {
-        return tripRepository.findByIdForUpdate(id)
+    private Trip findEntity(long id, long companyId) {
+        return tripRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(RESOURCE, id));
     }
 
