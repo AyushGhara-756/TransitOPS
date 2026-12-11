@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: transitops-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /v3/api-docs
+    envVars:
+      - key: MONGO_URI
+        sync: false # Set to your MongoDB Atlas connection string
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_JWT_ACCESS_TTL_MS
+        value: "86400000"
+      - key: APP_JWT_REFRESH_TTL_MS
+        value: "604800000"
+      - key: APP_CORS_ALLOWED_ORIGINS
+        sync: false # Set to your deployed frontend URL (e.g. https://transitops-frontend.onrender.com)
+
+  - type: web
+    name: transitops-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    healthCheckPath: /
+    envVars:
+      - key: NEXT_PUBLIC_BACKEND_URL
+        sync: false # Set to your deployed backend URL (e.g. https://transitops-backend.onrender.com)
