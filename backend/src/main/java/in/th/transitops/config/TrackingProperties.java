@@ -23,6 +23,7 @@ public class TrackingProperties {
     @Setter
     public static class RedisProperties {
         private boolean enabled = true;
+        private boolean sslVerifyPeer = true;
     }
 
     @Getter

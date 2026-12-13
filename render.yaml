@@ -8,13 +8,19 @@ services:
     envVars:
       - key: MONGO_URI
         sync: false # Set to your MongoDB Atlas connection string
+      - key: MONGO_DATABASE
+        value: transitops
+      - key: REDIS_URL
+        sync: false # Set to your Redis TLS URL (rediss://...)
+      - key: REDIS_SSL_VERIFY_PEER
+        value: "true" # Set to "false" if your Redis provider uses a self-signed/untrusted certificate
       - key: JWT_SECRET
         generateValue: true
       - key: APP_JWT_ACCESS_TTL_MS
         value: "86400000"
       - key: APP_JWT_REFRESH_TTL_MS
         value: "604800000"
-      - key: APP_CORS_ALLOWED_ORIGINS
+      - key: ALLOWED_CORS
         sync: false # Set to your deployed frontend URL (e.g. https://transitops-frontend.onrender.com)
 
   - type: web
