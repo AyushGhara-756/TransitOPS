@@ -22,6 +22,8 @@ public interface TripRepository extends MongoRepository<Trip, Long> {
 
     Optional<Trip> findByIdAndCompanyId(long id, long companyId);
 
+    Optional<Trip> findFirstByCompanyIdAndVehicleIdAndLifecycleOrderByIdDesc(long companyId, long vehicleId, TripLifecycle lifecycle);
+
     List<Trip> findByCompanyIdAndLifecycleInOrderByIdDesc(long companyId, List<TripLifecycle> lifecycles);
 
     List<Trip> findByCompanyIdAndLifecycleOrderByIdDesc(long companyId, TripLifecycle lifecycle, Pageable pageable);

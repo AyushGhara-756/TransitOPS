@@ -42,6 +42,7 @@ public class SecurityConfig {
         return http
                 .authorizeHttpRequests(request -> request
                         .requestMatchers("/auth/**").permitAll()
+                        .requestMatchers("/ws", "/ws/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
@@ -67,7 +68,7 @@ public class SecurityConfig {
                         .hasAnyRole(Roles.FLEET_MANAGER.name(), Roles.SAFETY_OFFICER.name())
 
                         // Dispatch writes
-                        .requestMatchers(HttpMethod.POST, "/trips", "/trips/**")
+                        .requestMatchers(HttpMethod.POST, "/trips", "/trips/**", "/tracking", "/tracking/**")
                         .hasAnyRole(Roles.DISPATCHER.name(), Roles.FLEET_MANAGER.name())
                         .requestMatchers(HttpMethod.PUT, "/trips", "/trips/**")
                         .hasAnyRole(Roles.DISPATCHER.name(), Roles.FLEET_MANAGER.name())

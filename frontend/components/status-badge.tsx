@@ -25,6 +25,22 @@ const STATUS_COLOR_MAP: Record<string, StatusColor> = {
   Suspended: "red",
   CANCELLED: "red",
   Cancelled: "red",
+  MOVING: "green",
+  Moving: "green",
+  HALTED: "orange",
+  Halted: "orange",
+  LOCATION_STALE: "red",
+  "Location Stale": "red",
+  DEPARTED: "blue",
+  Departed: "blue",
+  IN_TRANSIT: "blue",
+  "In Transit": "blue",
+  HALFWAY: "blue",
+  Halfway: "blue",
+  APPROACHING_DESTINATION: "green",
+  "Approaching Destination": "green",
+  ARRIVED: "green",
+  Arrived: "green",
 };
 
 const COLOR_CLASSES: Record<StatusColor, string> = {

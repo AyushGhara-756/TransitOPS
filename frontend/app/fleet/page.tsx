@@ -35,7 +35,8 @@ import type { PagedResponse, Vehicle, VehicleCost, VehicleDocument } from "@/lib
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { vehicleSchema } from "@/lib/validations";
-import { FileText, Pencil, Trash2, Ban, Upload, Download } from "lucide-react";
+import { TrackingMapModal } from "@/components/tracking-map-modal";
+import { FileText, MapPin, Pencil, Trash2, Ban, Upload, Download } from "lucide-react";
 
 interface VehicleForm {
   regId: string;
@@ -89,6 +90,9 @@ export default function FleetPage() {
   const [vehicleCost, setVehicleCost] = useState<VehicleCost | null>(null);
   const [docsLoading, setDocsLoading] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
+
+  // Live tracking map modal (only opens on View Map click)
+  const [mapVehicle, setMapVehicle] = useState<Vehicle | null>(null);
 
   const {
     register,
@@ -573,6 +577,17 @@ export default function FleetPage() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
+                        {v.status === "ON_TRIP" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setMapVehicle(v)}
+                            title="View Map"
+                          >
+                            <MapPin className="mr-1 h-3.5 w-3.5 text-orange-500" />
+                            View Map
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"
@@ -649,6 +664,12 @@ export default function FleetPage() {
                     Acq. Cost: ₹{Number(v.acquisitionCost).toLocaleString()}
                   </span>
                   <div className="flex gap-1">
+                    {v.status === "ON_TRIP" && (
+                      <Button size="sm" variant="secondary" onClick={() => setMapVehicle(v)}>
+                        <MapPin className="mr-1 h-3.5 w-3.5" />
+                        View Map
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" onClick={() => openDetailsDialog(v)}>
                       Docs
                     </Button>
@@ -668,6 +689,13 @@ export default function FleetPage() {
           currentPage={page}
           totalPages={totalPages}
           onPageChange={setPage}
+        />
+
+        <TrackingMapModal
+          open={!!mapVehicle}
+          onOpenChange={(open) => !open && setMapVehicle(null)}
+          vehicleId={mapVehicle?.id ?? null}
+          title={mapVehicle ? `Live Tracking · ${mapVehicle.regId} (${mapVehicle.model})` : undefined}
         />
       </div>
     </div>

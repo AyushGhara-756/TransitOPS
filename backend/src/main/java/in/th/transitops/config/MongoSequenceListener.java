@@ -7,6 +7,7 @@ import in.th.transitops.entity.Expense;
 import in.th.transitops.entity.FuelLog;
 import in.th.transitops.entity.MaintenanceLog;
 import in.th.transitops.entity.Role;
+import in.th.transitops.entity.TrackingHistoryPoint;
 import in.th.transitops.entity.Trip;
 import in.th.transitops.entity.Users;
 import in.th.transitops.entity.Vehicle;
@@ -38,6 +39,7 @@ public class MongoSequenceListener implements BeforeConvertCallback<Object> {
             case FuelLog f when f.getId() == 0L -> f.setId(sequenceGenerator.generateSequence("fuel_logs_seq"));
             case Expense e when e.getId() == 0L -> e.setId(sequenceGenerator.generateSequence("expenses_seq"));
             case VehicleDocument vd when vd.getId() == 0L -> vd.setId(sequenceGenerator.generateSequence("vehicle_docs_seq"));
+            case TrackingHistoryPoint th when th.getId() == 0L -> th.setId(sequenceGenerator.generateSequence("tracking_history_seq"));
             default -> {
             }
         }

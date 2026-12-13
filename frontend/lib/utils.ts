@@ -53,6 +53,14 @@ const STATUS_DISPLAY_MAP: Record<string, string> = {
   COMPLETED: "Completed",
   CANCELLED: "Cancelled",
   SCHEDULED: "Scheduled",
+  MOVING: "Moving",
+  HALTED: "Halted",
+  LOCATION_STALE: "Location Stale",
+  DEPARTED: "Departed",
+  IN_TRANSIT: "In Transit",
+  HALFWAY: "Halfway",
+  APPROACHING_DESTINATION: "Approaching Destination",
+  ARRIVED: "Arrived",
 };
 
 export function formatStatus(status?: string | null): string {

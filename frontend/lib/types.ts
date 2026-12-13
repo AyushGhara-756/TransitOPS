@@ -102,6 +102,75 @@ export interface Trip {
   dispatchedAt?: string | null;
   completedAt?: string | null;
   eta?: string | null;
+  originLat?: number | null;
+  originLon?: number | null;
+  destinationLat?: number | null;
+  destinationLon?: number | null;
+}
+
+export type VehicleTrackingStatus = "MOVING" | "HALTED" | "LOCATION_STALE";
+
+export type JourneyProgressStatus =
+  | "DEPARTED"
+  | "IN_TRANSIT"
+  | "HALFWAY"
+  | "APPROACHING_DESTINATION"
+  | "ARRIVED";
+
+export interface RoutePoint {
+  lat: number;
+  lon: number;
+}
+
+export interface GeoContext {
+  city?: string | null;
+  region?: string | null;
+  nearbyLandmark?: string | null;
+  origin?: string | null;
+  destination?: string | null;
+}
+
+export interface TrackingSnapshot {
+  vehicleId: number;
+  vehicleRegId?: string | null;
+  vehicleModel?: string | null;
+  tripId?: number | null;
+  latitude: number;
+  longitude: number;
+  speed: number;
+  heading?: number | null;
+  ignitionStatus?: boolean | null;
+  lastGpsTimestamp?: string | null;
+  lastServerTimestamp?: string | null;
+  trackingStatus: VehicleTrackingStatus;
+  journeyProgressStatus: JourneyProgressStatus;
+  remainingDistanceKm?: number | null;
+  totalRouteDistanceKm?: number | null;
+  eta?: string | null;
+  routeFallback: boolean;
+  stale: boolean;
+  staleMessage?: string | null;
+  originLat?: number | null;
+  originLon?: number | null;
+  destinationLat?: number | null;
+  destinationLon?: number | null;
+  routePolyline: RoutePoint[];
+  geoContext?: GeoContext | null;
+}
+
+export interface TrackingHistoryPoint {
+  id: number;
+  vehicleId: number;
+  tripId: number;
+  latitude: number;
+  longitude: number;
+  speed: number;
+  heading?: number | null;
+  ignitionStatus?: boolean | null;
+  trackingStatus: VehicleTrackingStatus;
+  journeyProgressStatus: JourneyProgressStatus;
+  remainingDistanceKm?: number | null;
+  gpsTimestamp: string;
 }
 
 export interface MaintenanceRecord {

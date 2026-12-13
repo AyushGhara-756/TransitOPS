@@ -102,7 +102,19 @@ export const API_ENDPOINTS = {
     general: "/settings",
     rbacMatrix: "/settings/rbac-matrix",
   },
+  tracking: {
+    locations: "/tracking/locations",
+    active: "/tracking/active",
+    byVehicle: (vehicleId: string | number) => `/tracking/vehicles/${vehicleId}`,
+    byTrip: (tripId: string | number) => `/tracking/trips/${tripId}`,
+    tripHistory: (tripId: string | number) => `/tracking/trips/${tripId}/history`,
+  },
 } as const;
+
+export function getWebSocketUrl(): string {
+  const base = BASE_URL || (typeof window !== "undefined" ? window.location.origin : "http://localhost:8080");
+  return `${base.replace(/^http/, "ws").replace(/\/+$/, "")}/ws`;
+}
 
 export interface ApiOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;

@@ -38,11 +38,22 @@ public class Trip {
     @NotNull
     private Vehicle vehicle;
 
+    @Indexed
+    private long vehicleId;
+
     @DocumentReference
     @NotNull
     private Driver driver;
 
     private long driverId;
+
+    private Double originLat;
+
+    private Double originLon;
+
+    private Double destinationLat;
+
+    private Double destinationLon;
 
     @Positive
     private BigDecimal weight;
@@ -65,6 +76,11 @@ public class Trip {
 
     public void setCompany(Company company) {
         this.companyId = company != null ? company.getId() : 0L;
+    }
+
+    public void setVehicle(Vehicle vehicle) {
+        this.vehicle = vehicle;
+        this.vehicleId = vehicle != null ? vehicle.getId() : 0L;
     }
 
     public void setDriver(Driver driver) {

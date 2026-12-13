@@ -19,7 +19,8 @@ import type { Driver, PagedResponse, Trip, Vehicle } from "@/lib/types";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { tripSchema } from "@/lib/validations";
-import { Trash2, Upload } from "lucide-react";
+import { TrackingMapModal } from "@/components/tracking-map-modal";
+import { MapPin, Trash2, Upload } from "lucide-react";
 
 interface TripForm {
   source: string;
@@ -60,6 +61,13 @@ export default function TripsPage() {
   const [fuelConsumed, setFuelConsumed] = useState("");
   const [revenue, setRevenue] = useState("");
   const [completing, setCompleting] = useState(false);
+
+  // Live tracking map modal state (opens only when user clicks View Map)
+  const [mapTarget, setMapTarget] = useState<{
+    vehicleId: number;
+    tripId: number;
+    title: string;
+  } | null>(null);
 
   const {
     register,
@@ -393,66 +401,86 @@ export default function TripsPage() {
                       <p className="mt-1 text-xs text-muted-foreground">ETA: {formatEta(trip.eta)}</p>
                     )}
 
-                    {canEdit && trip.lifecycle === "DISPATCHED" && (
-                      <div className="mt-2 flex gap-2">
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {trip.lifecycle === "DISPATCHED" && (
                         <Button
                           size="sm"
-                          variant="default"
+                          variant="secondary"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openCompleteDialog(trip);
+                            setMapTarget({
+                              vehicleId: trip.vehicleId,
+                              tripId: trip.id,
+                              title: `Trip #${trip.id} · ${trip.source} → ${trip.destination}`,
+                            });
                           }}
                         >
-                          Complete
+                          <MapPin className="mr-1 h-3.5 w-3.5" />
+                          View Map
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCancelTrip(trip.id);
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    )}
+                      )}
 
-                    {canEdit && trip.lifecycle === "DRAFT" && (
-                      <div className="mt-2 flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="default"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDispatchTrip(trip.id);
-                          }}
-                        >
-                          Dispatch
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCancelTrip(trip.id);
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteTrip(trip.id);
-                          }}
-                          title="Delete draft"
-                        >
-                          <Trash2 className="h-4 w-4 text-red-500" />
-                        </Button>
-                      </div>
-                    )}
+                      {canEdit && trip.lifecycle === "DISPATCHED" && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCompleteDialog(trip);
+                            }}
+                          >
+                            Complete
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCancelTrip(trip.id);
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </>
+                      )}
+
+                      {canEdit && trip.lifecycle === "DRAFT" && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDispatchTrip(trip.id);
+                            }}
+                          >
+                            Dispatch
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCancelTrip(trip.id);
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteTrip(trip.id);
+                            }}
+                            title="Delete draft"
+                          >
+                            <Trash2 className="h-4 w-4 text-red-500" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
@@ -504,6 +532,14 @@ export default function TripsPage() {
             </form>
           </DialogContent>
         </Dialog>
+
+        <TrackingMapModal
+          open={!!mapTarget}
+          onOpenChange={(open) => !open && setMapTarget(null)}
+          vehicleId={mapTarget?.vehicleId ?? null}
+          tripId={mapTarget?.tripId ?? null}
+          title={mapTarget?.title}
+        />
 
         <p className="mt-4 text-xs text-muted-foreground">
           On complete: odometer → fuel consumed → revenue → Vehicle & Driver Available

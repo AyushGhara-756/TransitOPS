@@ -22,8 +22,35 @@ public record TripResponse(
         BigDecimal revenue,
         Instant dispatchedAt,
         Instant completedAt,
-        String eta
+        String eta,
+        Double originLat,
+        Double originLon,
+        Double destinationLat,
+        Double destinationLon
 ) {
+
+    public TripResponse(
+            long id,
+            String source,
+            String destination,
+            long vehicleId,
+            String vehicleName,
+            long driverId,
+            String driverName,
+            BigDecimal weight,
+            BigDecimal plannedDistance,
+            TripLifecycle lifecycle,
+            BigDecimal finalOdometer,
+            BigDecimal fuelConsumed,
+            BigDecimal revenue,
+            Instant dispatchedAt,
+            Instant completedAt,
+            String eta
+    ) {
+        this(id, source, destination, vehicleId, vehicleName, driverId, driverName, weight, plannedDistance,
+                lifecycle, finalOdometer, fuelConsumed, revenue, dispatchedAt, completedAt, eta,
+                null, null, null, null);
+    }
 
     public static TripResponse fromEntity(Trip trip) {
         return fromEntity(trip, null);
@@ -46,7 +73,11 @@ public record TripResponse(
                 trip.getRevenue(),
                 trip.getDispatchedAt(),
                 trip.getCompletedAt(),
-                eta
+                eta,
+                trip.getOriginLat(),
+                trip.getOriginLon(),
+                trip.getDestinationLat(),
+                trip.getDestinationLon()
         );
     }
 

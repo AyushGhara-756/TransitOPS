@@ -21,7 +21,8 @@ import in.th.transitops.security.TenantContext;
 import in.th.transitops.utils.CsvParser;
 import in.th.transitops.utils.ResourceSpecs;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -40,9 +41,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+@Slf4j
 @Service
 @Validated
-@RequiredArgsConstructor
 public class TripService {
 
     private static final String RESOURCE = "Trip";
@@ -53,6 +54,34 @@ public class TripService {
     private final DriverRepository driverRepository;
     private final TenantContext tenantContext;
     private final MongoTemplate mongoTemplate;
+    private final TrackingService trackingService;
+
+    public TripService(
+            TripRepository tripRepository,
+            VehicleRepository vehicleRepository,
+            DriverRepository driverRepository,
+            TenantContext tenantContext,
+            MongoTemplate mongoTemplate
+    ) {
+        this(tripRepository, vehicleRepository, driverRepository, tenantContext, mongoTemplate, null);
+    }
+
+    @Autowired
+    public TripService(
+            TripRepository tripRepository,
+            VehicleRepository vehicleRepository,
+            DriverRepository driverRepository,
+            TenantContext tenantContext,
+            MongoTemplate mongoTemplate,
+            TrackingService trackingService
+    ) {
+        this.tripRepository = tripRepository;
+        this.vehicleRepository = vehicleRepository;
+        this.driverRepository = driverRepository;
+        this.tenantContext = tenantContext;
+        this.mongoTemplate = mongoTemplate;
+        this.trackingService = trackingService;
+    }
 
     public List<TripResponse> getAll() {
         return tripRepository.findByCompanyId(tenantContext.currentCompanyId()).stream()
@@ -221,7 +250,11 @@ public class TripService {
 
         vehicleRepository.save(vehicle);
         driverRepository.save(driver);
-        return toResponseWithEta(tripRepository.save(trip));
+        Trip saved = tripRepository.save(trip);
+        if (trackingService != null) {
+            trackingService.initializeOnTripDispatch(saved, vehicle);
+        }
+        return toResponseWithEta(saved);
     }
 
     public TripResponse complete(long id, CompleteTripRequest request) {
@@ -257,7 +290,11 @@ public class TripService {
 
         vehicleRepository.save(vehicle);
         driverRepository.save(driver);
-        return TripResponse.fromEntity(tripRepository.save(trip));
+        Trip saved = tripRepository.save(trip);
+        if (trackingService != null) {
+            trackingService.finalizeOnTripEnd(saved, vehicle, true);
+        }
+        return TripResponse.fromEntity(saved);
     }
 
     public TripResponse cancel(long id) {
@@ -272,6 +309,9 @@ public class TripService {
                     .ifPresent(vehicle -> {
                         vehicle.setStatus(VehicleStatus.AVAILABLE);
                         vehicleRepository.save(vehicle);
+                        if (trackingService != null) {
+                            trackingService.finalizeOnTripEnd(trip, vehicle, false);
+                        }
                     });
             driverRepository.findByIdAndCompanyId(trip.getDriver().getId(), companyId)
                     .ifPresent(driver -> {
@@ -298,6 +338,10 @@ public class TripService {
         trip.setDriver(driver);
         trip.setWeight(request.weight());
         trip.setPlannedDistance(request.plannedDistance() == null ? BigDecimal.ZERO : request.plannedDistance());
+        trip.setOriginLat(request.originLat());
+        trip.setOriginLon(request.originLon());
+        trip.setDestinationLat(request.destinationLat());
+        trip.setDestinationLon(request.destinationLon());
     }
 
     private void validateCargo(BigDecimal weight) {
@@ -373,6 +417,12 @@ public class TripService {
     private String computeEta(Trip trip) {
         if (trip.getLifecycle() != TripLifecycle.DISPATCHED || trip.getDispatchedAt() == null) {
             return null;
+        }
+        if (trackingService != null && trip.getVehicle() != null) {
+            var liveEta = trackingService.getCachedEtaIfPresent(trip.getVehicle().getId(), trip.getCompanyId());
+            if (liveEta.isPresent()) {
+                return liveEta.get().toString();
+            }
         }
         BigDecimal distance = trip.getPlannedDistance();
         if (distance == null || distance.signum() <= 0) {
